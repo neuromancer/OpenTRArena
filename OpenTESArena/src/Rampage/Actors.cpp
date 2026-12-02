@@ -766,21 +766,22 @@ void Rampage::ActorSystem::step(Level &level, const Camera &camera, EncounterEve
     }
     ++ticks;
     stats.ammo[PlayerStats::Charge] = std::min(1000, stats.ammo[PlayerStats::Charge] + 11);
+    weapon.update();
     if (stats.health > 0)
     {
         const int state = weapon.animation.currentStateIndex;
         const double seconds = weapon.animation.currentSeconds;
-        // 2ef0 fires each remaining muzzle frame of an Uzi or HK-95 burst after release.
-        if (state == EquippedWeapon::Firing && seconds >= Tick && (weapon.type == WeaponType::Uzi || weapon.type == WeaponType::HK95))
+        // fire() emits the first shot. Retail 2ef0 fires the remaining burst rounds as each muzzle frame begins.
+        if (state == EquippedWeapon::Firing && (weapon.type == WeaponType::Uzi || weapon.type == WeaponType::HK95))
             fireRound(level, camera, freeLook, events);
-        else if (triggerHeld && stats.automatic(weapon.type)) fire(level, camera, freeLook, events);
-        if (state == EquippedWeapon::Reloading)
+        else if (state == EquippedWeapon::Ready && triggerHeld && stats.automatic(weapon.type))
+            fire(level, camera, freeLook, events);
+        else if (state == EquippedWeapon::Reloading)
         {
             if (weapon.type == WeaponType::Spas && seconds == 0) events.sounds.push_back(25);
             if (weapon.type == WeaponType::M30 && seconds == Tick) events.sounds.push_back(26);
         }
     }
-    weapon.update();
 }
 
 int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, bool freeLook) const

@@ -29,17 +29,23 @@ namespace
     }
 }
 
-Rampage::Frame Rampage::loadMenu(const char *name, Palette *colors)
+bool Rampage::tryLoadScreen(const char *name, Frame &frame, Palette *colors)
 {
     IMGFile img;
     if (!img.init(name) || img.getWidth() != ScreenWidth || img.getHeight() != ScreenHeight || !img.getPalette())
-        throw std::runtime_error(std::string("Invalid retail menu ") + name);
+        return false;
     Palette palette = *img.getPalette();
-    palette[0].a = 255; // Index zero is opaque in a full-screen menu.
+    palette[0].a = 255; // Index zero is opaque in full-screen artwork.
     if (colors) *colors = palette;
-    Frame frame;
     std::transform(img.getPixels(), img.getPixels() + frame.size(), frame.begin(),
                    [&](uint8_t index) { return palette[index].toRGBA(); });
+    return true;
+}
+
+Rampage::Frame Rampage::loadMenu(const char *name, Palette *colors)
+{
+    Frame frame;
+    if (!tryLoadScreen(name, frame, colors)) throw std::runtime_error(std::string("Invalid retail menu ") + name);
     return frame;
 }
 

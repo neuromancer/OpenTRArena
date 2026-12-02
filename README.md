@@ -1,8 +1,8 @@
 # OpenTRArena
 
-OpenTRArena is a native port of Bethesda’s *The Terminator: Rampage*. It uses OpenTESArena’s Vulkan and software renderers with the full retail game's maps, textures, sprites, and menus. **New Game** opens **Cyberdyne Ground Level**. [Upstream OpenTESArena](https://github.com/afritz1/OpenTESArena)
+OpenTRArena is a native port of Bethesda’s *The Terminator: Rampage*. It uses OpenTESArena’s Vulkan and software renderers with the full retail game's maps, textures, sprites, menus, and cinematics. **New Game** plays the mission briefing and opens **Cyberdyne Ground Level**. [Upstream OpenTESArena](https://github.com/afritz1/OpenTESArena)
 
-The ground level has 49 Skimmers and 51 Seekers at their retail map locations. Skimmers turn to fire and change position. Seekers pursue you and explode on contact. You start with a Beretta and can find an Uzi 9mm on floor 2. Both weapons use the same bullets. A tap fires a two-round Uzi burst, and holding the trigger keeps it firing.
+The ground level has 49 Skimmers and 51 Seekers at their retail map locations. Skimmers turn to fire and change position. Seekers pursue you and explode on contact. You start with a Beretta and can find an Uzi 9mm on floor 2. Both weapons use the same bullets.
 
 The CSM-101 Infiltrator first appears on floor 3, the T-800 on floor 8, the Meta-Borg on floor 16, the Meta-Guard on floor 24, and the Meta-Node on floor 32. The Infiltrator sheds its disguise when badly damaged. Downed humanoids can regenerate and stand up again. A destroyed enemy can leave ammunition on the floor.
 
@@ -30,7 +30,9 @@ cmake --build build --config Release
 
 Pass a directory containing **GLOBAL.BSA** and **GAME.MIF** from the full game. If those files are in `gamedata/full` in the repository or beside the executable, the directory argument is optional. Multi-configuration builds put the executable in the configuration directory, for example `build/Release/rampage.exe`.
 
-For the assembly and ending movies, keep the retail **.FLC** files beside **GAME.MIF**. The assembly uses **VTEC.FLC**. The ending plays **METDEATH**, **RUNELEV**, **SEQ**, **GETCAR**, **CTEST**, **TUNNEL**, **CYBOR**, **ENDFLC**, and **HANDWIN** in order. Press a key or click to skip a clip. With only the two core data files, assembly shows the completed schematic and victory opens the score screen.
+Keep the retail **.FLC** files beside **GAME.MIF** to play the movies. The two logos and opening story play at launch. **New Game** shows three briefing cards, and loading a save resumes directly. Dying plays the defeat sequence and returns to the main menu. Press **Space**, **Esc**, or the left mouse button to skip the current sequence.
+
+Collecting all 14 components plays **VTEC.FLC**. Victory plays **METDEATH**, **RUNELEV**, **SEQ**, **GETCAR**, **CTEST**, **TUNNEL**, **CYBOR**, **ENDFLC**, and **HANDWIN**, then opens the score screen. During victory, each skip advances one clip. Missing movies are skipped. The story, briefing, and defeat cards are in **GLOBAL.BSA**, and the completed schematic appears if **VTEC.FLC** is missing.
 
 `--modern` enables Vulkan at window resolution and horizontal and vertical mouselook. The renderer prints the selected GPU at startup. Launch without the flag for the classic software view and keyboard turning.
 
@@ -52,6 +54,8 @@ Both modes play the retail intro music at the main menu and the exploration them
 | Save / load / delete a game | S / L / D in Setup, or L at the main menu to load |
 | Take a screenshot | Cmd+S or Ctrl+S on any screen |
 | Return to the level | Continue, Enter, or Esc |
+
+The Beretta, SPAS-12, and M-30 fire once per press. The Uzi fires two rounds per tap and the HK-95 fires four. Hold Ctrl or the left mouse button to repeat those bursts. The M-16, AK-47, and V-Tec PPC start in automatic mode.
 
 Screenshots capture the current menu or the game and HUD at the window’s pixel resolution. Files are numbered from `OpenTRArena-00000.bmp`. On macOS they go to the Desktop. Windows and Linux use **OpenTRArena Screenshots** inside your Pictures folder. Linux reads the Pictures location from XDG. If the system supplies no location, the game uses its working directory. The window title shows the saved path.
 
@@ -77,9 +81,9 @@ The retail executable also accepts a floor number at launch. For example, run `.
 
 During play, press **Esc**, choose **Save**, and select **<< NEW FILE >>**. Enter a description of up to 24 characters and press **Enter** or click **Save**. Choose an existing row to overwrite it. **Load** is available from the main menu and from Setup. Each row shows the description, floor, and score. Click a row or select it with the arrow keys and press **Enter**. **Esc** cancels. Overwrite and delete both ask for confirmation.
 
-Saves retain your position and view, health, armor, ammunition, weapons, V-Tec components, access cards, score, and enemies defeated on earlier floors. The current floor also retains its pickups, dropped ammunition, door positions, and enemies in mid-fight. A weapon change, burst, reload, or enemy recovery resumes where you saved it. Earlier native saves preserve their recorded kills and introduce the additional enemies at their retail spawns. Per-weapon accuracy and the kill counts on the victory screen start when an older save is upgraded. You can switch between classic and modern mode between sessions.
+Saves retain your position and view, health, armor, ammunition, weapons, V-Tec components, access cards, score, accuracy, and enemies defeated on earlier floors. The current floor also retains its pickups, dropped ammunition, door positions, and enemies in mid-fight. A weapon change, burst, reload, or enemy recovery resumes where you saved it. You can switch between classic and modern mode between sessions.
 
-The port writes native `.rsg` files in SDL’s per-user `OpenTRArena/saves` directory. To choose another location, launch with `--saves-dir /path/to/saves`. The original DOS `.SAV` and `.SAE` pairs use a separate format and currently require the DOS game.
+The port writes unversioned `.rsg` files in SDL’s per-user `OpenTRArena/saves` directory. To choose another location, launch with `--saves-dir /path/to/saves`. The original DOS `.SAV` and `.SAE` pairs use a separate format and currently require the DOS game.
 
 ## Verify the build
 
@@ -88,6 +92,6 @@ The port writes native `.rsg` files in SDL’s per-user `OpenTRArena/saves` dire
 ./build/rampage --modern --check /path/to/retail-game
 ```
 
-The first command checks the menu, HUD, enemies, doors, stairs, access cards, weapons, cheats, and saves. It loads all 32 campaign floors, collects all 14 parts at retail map locations, exercises each enemy introduced after the opening, and resumes a saved Meta-Node kill through the ending. It reports how many retail ending clips played. The check uses SDL’s headless driver, renders samples from all 14 retail FM cues, and decodes all 77 sound effects. The second command repeats the gameplay checks on Vulkan, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
+The first command checks the menu, HUD, enemies, doors, stairs, access cards, weapons, cheats, and saves. It loads all 32 campaign floors, collects all 14 parts at retail map locations, exercises each enemy introduced after the opening, and resumes a saved Meta-Node kill through the ending. It plays the available cinematics and reports scene counts for the intro, briefing, victory, and defeat. The check uses SDL’s headless driver, renders samples from all 14 retail FM cues, and decodes all 77 sound effects. The second command repeats the gameplay checks on Vulkan, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
 
 The fork's build rules live in `cmake/Rampage.cmake`, and its game-specific code lives in `OpenTESArena/src/Rampage`. The top-level build selects Rampage by default.

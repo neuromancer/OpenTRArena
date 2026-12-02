@@ -132,8 +132,7 @@ bool IMGFile::init(const char *filename)
 	const uint32_t pixelCount = static_cast<uint32_t>(width) * height;
 	const bool headerless = isRaw || src.getCount() == 4096;
 	if (pixelCount == 0 || (headerless && pixelCount > static_cast<uint32_t>(src.getCount()))) return false;
-	if (!headerless && (HeaderSize + len + (hasBuiltInPalette ? 768 : 0) > src.getCount() ||
-		pixelCount > static_cast<uint32_t>(len) * 18)) return false;
+	if (!headerless && HeaderSize + len + (hasBuiltInPalette ? 768 : 0) > src.getCount()) return false;
 	this->palette.reset();
 	if (hasBuiltInPalette)
 	{
@@ -193,6 +192,7 @@ bool IMGFile::init(const char *filename)
 		else if ((flags & 0x00FF) == 0x0004)
 		{
 			// Type 4 compression.
+			if (pixelCount > static_cast<uint32_t>(len) * 18) return false;
 			Buffer<uint8_t> decomp(width * height);
 			if (!Compression::decodeType04(srcPtr + HeaderSize, srcPtr + HeaderSize + len, decomp)) return false;
 
@@ -201,10 +201,10 @@ bool IMGFile::init(const char *filename)
 		}
 		else if ((flags & 0x00FF) == 0x0008)
 		{
-			// Type 8 compression. Contains a 2 byte decompressed length after
-			// the header, so skip that (should be equivalent to width * height).
+			// Type 8 stores its decompressed length before the compressed pixels.
+			if (len < 2 || Bytes::getLE16(srcPtr + HeaderSize) != pixelCount) return false;
 			Buffer<uint8_t> decomp(width * height);
-			if (len < 2 || !Compression::decodeType08(srcPtr + HeaderSize + 2, srcPtr + HeaderSize + len, decomp)) return false;
+			if (!Compression::decodeType08(srcPtr + HeaderSize + 2, srcPtr + HeaderSize + len, decomp)) return false;
 
 			// Create 32-bit image.
 			makeImage(width, height, decomp.begin());

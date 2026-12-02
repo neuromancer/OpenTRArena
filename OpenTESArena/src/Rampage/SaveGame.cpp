@@ -17,8 +17,7 @@ namespace
     namespace fs = std::filesystem;
     using namespace Rampage;
 
-    constexpr std::string_view Magic = "OpenTRArena save ";
-    constexpr int SaveVersion = 4;
+    constexpr std::string_view Magic = "OpenTRArena save\n";
 
     void require(bool valid)
     {
@@ -61,7 +60,6 @@ namespace
     struct Input
     {
         std::istringstream stream;
-        int version;
         explicit Input(const fs::path &file)
         {
             std::ifstream in(file, std::ios::binary | std::ios::ate);
@@ -71,15 +69,11 @@ namespace
             std::string bytes(static_cast<size_t>(size), '\0');
             in.seekg(0);
             require(bool(in.read(bytes.data(), size)));
-            const size_t headerEnd = bytes.find('\n');
-            if (!bytes.starts_with(Magic) || headerEnd == std::string::npos) throw std::runtime_error("Unknown save format");
-            const auto parsed = std::from_chars(bytes.data() + Magic.size(), bytes.data() + headerEnd, version);
-            if (parsed.ec != std::errc{} || parsed.ptr != bytes.data() + headerEnd || version < 1 || version > SaveVersion)
-                throw std::runtime_error("Unknown save version");
-            const size_t end = bytes.find('\n', headerEnd + 1);
+            if (!bytes.starts_with(Magic)) throw std::runtime_error("Unknown save format");
+            const size_t end = bytes.find('\n', Magic.size());
             require(end != std::string::npos);
             uint32_t hash;
-            const auto result = std::from_chars(bytes.data() + headerEnd + 1, bytes.data() + end, hash);
+            const auto result = std::from_chars(bytes.data() + Magic.size(), bytes.data() + end, hash);
             require(result.ec == std::errc{} && result.ptr == bytes.data() + end);
             bytes.erase(0, end + 1);
             require(checksum(bytes) == hash);
@@ -119,22 +113,6 @@ namespace
     {
         io.fields(a.position.x, a.position.y, a.health, a.elevation, a.heading, a.cooldown, a.hoverPhase,
                   a.hoverPattern, a.active, a.seesPlayer, a.announced, a.firing);
-    }
-
-    // Versions 1..3 numbered only Skimmers and Seekers, in MAP1 row order.
-    std::vector<int> spawnIndices(const Level &level, int version)
-    {
-        std::vector<int> indices;
-        for (int i = 0; i < static_cast<int>(level.actors.instances.size()); ++i)
-            if (version >= 4 || level.actors.instances[i].type <= ActorType::Seeker) indices.push_back(i);
-        return indices;
-    }
-
-    ActorSystem::Defeated remapKills(ActorSystem::Defeated legacy, const std::vector<int> &indices)
-    {
-        ActorSystem::Defeated result;
-        for (size_t i = 0; i < indices.size(); ++i) result[indices[i]] = legacy[i];
-        return result;
     }
 
     bool validPose(const Actor &actor, int pose)
@@ -283,7 +261,7 @@ void Rampage::saveGame(const fs::path &directory, const fs::path &destination, c
     const auto file = pending.temporary / "state";
     std::ofstream out(file, std::ios::binary);
     out.imbue(std::locale::classic());
-    out << Magic << SaveVersion << '\n' << checksum(payload) << '\n' << payload;
+    out << Magic << checksum(payload) << '\n' << payload;
     out.close();
     if (!out) throw std::runtime_error("Could not write save file");
     fs::rename(file, destination.empty() ? pending.newSlot : destination);
@@ -299,14 +277,13 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
     std::string info;
     int width, height, floorCount, count, doors;
     in.fields(info, width, height, floorCount, count, doors);
-    const auto indices = spawnIndices(level, in.version);
     if (info != level.info || width != level.width || height != level.height || floorCount != level.floorCount ||
-        count != static_cast<int>(indices.size()) || doors != static_cast<int>(level.doors.size()))
+        count != static_cast<int>(actors.instances.size()) || doors != static_cast<int>(level.doors.size()))
         throw std::runtime_error("Save uses different level data");
 
     actors.stats.score = slot.score;
     playerFields(in, game);
-    const auto &s = actors.stats;
+    auto &s = actors.stats;
     const auto &c = game.camera;
     const auto &h = game.hud;
     require(game.difficulty >= 0 && game.difficulty < 3 && c.x >= 0 && c.x < width && c.y >= 0 && c.y < height &&
@@ -318,43 +295,32 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
             std::isfinite(h.noticeSeconds));
     for (size_t i = 0; i < s.armor.size(); ++i) require(s.armor[i] >= 0 && s.armor[i] <= PlayerStats::MaxArmor[i]);
     actors.difficulty = game.difficulty;
-    if (game.hud.target >= 0) game.hud.target = indices[game.hud.target];
 
     uint32_t seed;
     in.fields(level.elapsed, actors.ticks, seed, actors.combatMusic);
     require(level.elapsed >= 0 && level.elapsed < ActorSystem::Tick && actors.combatMusic >= 0 && actors.combatMusic <= 4);
     actors.random.srand(seed);
-    if (in.version >= 4)
+    in.fields(actors.victoryTicks);
+    require(actors.victoryTicks >= -1 && actors.victoryTicks <= 7);
+    for (auto &a : s.accuracy)
     {
-        in.fields(actors.victoryTicks);
-        require(actors.victoryTicks >= -1 && actors.victoryTicks <= 7);
-        for (auto &a : actors.stats.accuracy)
-        {
-            in.fields(a.shots, a.hits);
-            require(a.hits <= a.shots);
-        }
-        for (auto &kills : actors.stats.kills) in.fields(kills);
+        in.fields(a.shots, a.hits);
+        require(a.hits <= a.shots);
     }
-    if (in.version >= 2)
-    {
-        int current, next;
-        in.fields(actors.stats.weapons, actors.stats.vtecParts, current, next);
-        const auto owned = [&](int type) {
-            return type >= 0 && type < static_cast<int>(Weapons.size()) && s.weapons.test(type);
-        };
-        require(owned(static_cast<int>(WeaponType::Beretta)) && owned(current) && owned(next));
-        actors.weapon = EquippedWeapon(static_cast<WeaponType>(current));
-        actors.weapon.next = static_cast<WeaponType>(next);
-    }
-    if (in.version >= 3)
-    {
-        auto &p = actors.stats;
-        in.fields(p.cheats.enabled, p.cheats.fullMap, p.cheats.unlimitedAmmo, p.cheats.noDamage,
-                  p.ammo[PlayerStats::Charge], p.watts, p.grenade, p.singleFire);
-        require(p.ammo[PlayerStats::Charge] >= 0 && p.ammo[PlayerStats::Charge] <= 1000 &&
-                p.watts >= 50 && p.watts <= 200 && p.watts % 50 == 0 && p.grenade >= 0 && p.grenade < 3 &&
-                (p.cheats.enabled || !(p.cheats.fullMap || p.cheats.noDamage || p.cheats.unlimitedAmmo)));
-    }
+    for (auto &kills : s.kills) in.fields(kills);
+    int current, next;
+    in.fields(s.weapons, s.vtecParts, current, next);
+    const auto owned = [&](int type) {
+        return type >= 0 && type < static_cast<int>(Weapons.size()) && s.weapons.test(type);
+    };
+    require(owned(static_cast<int>(WeaponType::Beretta)) && owned(current) && owned(next));
+    actors.weapon = EquippedWeapon(static_cast<WeaponType>(current));
+    actors.weapon.next = static_cast<WeaponType>(next);
+    in.fields(s.cheats.enabled, s.cheats.fullMap, s.cheats.unlimitedAmmo, s.cheats.noDamage,
+              s.ammo[PlayerStats::Charge], s.watts, s.grenade, s.singleFire);
+    require(s.ammo[PlayerStats::Charge] >= 0 && s.ammo[PlayerStats::Charge] <= 1000 &&
+            s.watts >= 50 && s.watts <= 200 && s.watts % 50 == 0 && s.grenade >= 0 && s.grenade < 3 &&
+            (s.cheats.enabled || !(s.cheats.fullMap || s.cheats.noDamage || s.cheats.unlimitedAmmo)));
     auto &weapon = actors.weapon.animation;
     readAnimation(in, weapon);
     in.fields(weapon.nextStateIndex);
@@ -366,8 +332,6 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
     {
         ActorSystem::Defeated bits;
         in.fields(bits);
-        if (in.version < 4 && bits.any())
-            bits = remapKills(bits, floor == level.number ? indices : spawnIndices(loadLevel(floor), in.version));
         if (floor == level.number) actors.defeated = bits;
         else if (bits.any()) game.defeatedOnFloor.emplace(floor, bits);
     }
@@ -376,11 +340,7 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
     in.fields(nextPickup);
     for (int cell = 0; cell < static_cast<int>(level.walls.size()); ++cell)
     {
-        const Pickup item = level.pickupAt(cell);
-        if (item == Pickup::None) continue;
-        // Version 1 listed only supplies and cards. Its other map objects are still at their retail placements.
-        if (in.version == 1 && (item == Pickup::Uzi || isVtecPart(item))) continue;
-        if (in.version < 3 && item >= Pickup::M16 && item <= Pickup::M30) continue;
+        if (level.pickupAt(cell) == Pickup::None) continue;
         if (cell == nextPickup) in.fields(nextPickup);
         else level.walls[cell] = 0;
     }
@@ -401,7 +361,7 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
 
     const auto inMap = [&](Int2 p) { return p.x >= 0 && p.x < width * ActorSystem::Units &&
                                            p.y >= 0 && p.y < height * ActorSystem::Units; };
-    for (const int i : indices)
+    for (int i = 0; i < count; ++i)
     {
         Actor &actor = actors.instances[i];
         int type;
@@ -414,17 +374,14 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
             actor.waypoint = waypoint;
         }
         actorFields(in, actor);
-        if (in.version >= 4)
-        {
-            int pose;
-            in.fields(pose, actor.frame, actor.regenTicks, actor.exposed, actor.dropped, actor.ammoDropCell);
-            require(validPose(actor, pose) &&
-                    (!actor.exposed || actor.type == ActorType::Infiltrator) &&
-                    actor.regenTicks >= 0 && actor.regenTicks <= actor.info().regeneration &&
-                    (actor.ammoDropCell == -1 || (actor.dropped && actor.info().ammoDrop &&
-                     level.itemFlats[actor.info().ammoDrop] >= 0 && actor.ammoDropCell >= 0 && actor.ammoDropCell < width * height)));
-            actor.pose = static_cast<Actor::Pose>(pose);
-        }
+        int pose;
+        in.fields(pose, actor.frame, actor.regenTicks, actor.exposed, actor.dropped, actor.ammoDropCell);
+        require(validPose(actor, pose) &&
+                (!actor.exposed || actor.type == ActorType::Infiltrator) &&
+                actor.regenTicks >= 0 && actor.regenTicks <= actor.info().regeneration &&
+                (actor.ammoDropCell == -1 || (actor.dropped && actor.info().ammoDrop &&
+                 level.itemFlats[actor.info().ammoDrop] >= 0 && actor.ammoDropCell >= 0 && actor.ammoDropCell < width * height)));
+        actor.pose = static_cast<Actor::Pose>(pose);
         require(inMap(actor.position) && actor.heading >= 0 && actor.heading < 512 &&
                 actor.hoverPhase >= 0 && actor.hoverPhase < (actor.type == ActorType::Seeker ? 64 : 17) &&
                 actor.hoverPattern >= 0 && actor.hoverPattern < 8 && actor.cooldown >= 0 &&

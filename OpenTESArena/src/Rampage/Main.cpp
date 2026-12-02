@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <numbers>
@@ -142,6 +143,7 @@ namespace
         Frame slots = loadMenu("LOADSAVE.MNU");
         Frame panel; // Retail schematic, cinematic frame, or final score screen.
         std::optional<Cinematic> cinematic;
+        unsigned completedCinematicFrames = 0;
         SaveMenu saveMenu;
         const bool unlockCheatsAtLaunch;
         uint64_t levelGeneration = 0;
@@ -167,19 +169,31 @@ namespace
             screen = list ? Screen::ComponentList : Screen::Schematic;
         }
 
-        void nextClip()
+        void finishCinematic()
         {
-            if (cinematic->next(panel, audio)) return;
-            const bool victory = cinematic->sequence == Cinematic::Ending;
+            const auto sequence = cinematic->sequence;
             const bool played = cinematic->revision > 0;
+            completedCinematicFrames += cinematic->revision;
             cinematic.reset();
-            if (victory)
+            switch (sequence)
             {
+            case Cinematic::Logos:
+                playCinematic(Cinematic::Intro);
+                break;
+            case Cinematic::Intro:
+            case Cinematic::Defeat:
+                showMainMenu();
+                if (sequence == Cinematic::Defeat) message = "You were killed. Select New Game to restart.";
+                break;
+            case Cinematic::Briefing:
+                newGame();
+                break;
+            case Cinematic::Ending:
                 panel = makeVictoryMenu(*level);
                 screen = Screen::Victory;
                 message = "Meta-Node off-line";
-            }
-            else
+                break;
+            case Cinematic::Assembly:
             {
                 screen = Screen::Level;
                 if (!played) showSchematic(false);
@@ -187,24 +201,44 @@ namespace
                 EncounterEvents events;
                 events.music = level->actors.combatMusic;
                 playEncounter(events);
+                break;
             }
+            }
+        }
+
+        void nextClip()
+        {
+            if (!cinematic->next(panel, audio)) finishCinematic();
+        }
+
+        void skipCinematic()
+        {
+            // The victory script continues with the next clip. The other scripts return on input.
+            if (cinematic->sequence == Cinematic::Ending) nextClip();
+            else finishCinematic();
         }
 
         void playCinematic(Cinematic::Sequence sequence)
         {
             cinematic.emplace(sequence);
             screen = Screen::Cinematic;
-            audio.stopSounds();
-            if (sequence == Cinematic::Ending) audio.playMusic("WIN.XFM", false);
-            else
+            if (sequence != Cinematic::Briefing) audio.stopSounds();
+            switch (sequence)
             {
+            case Cinematic::Logos: audio.playMusic("LOGO.XFM", false); break;
+            case Cinematic::Intro:
+            case Cinematic::Defeat: audio.playMusic("INTRO.XFM", true); break;
+            case Cinematic::Briefing: break; // The menu click and music continue under the briefing.
+            case Cinematic::Ending: audio.playMusic("WIN.XFM", false); break;
+            case Cinematic::Assembly:
                 audio.stopMusic();
                 audio.playSoundOneShot("VTECDONE.VOC");
+                break;
             }
             nextClip();
         }
 
-        void finishVictory()
+        void showMainMenu()
         {
             screen = Screen::MainMenu;
             returnFromSetup = Screen::MainMenu;
@@ -309,7 +343,7 @@ namespace
             switch (action)
             {
             case NewGame:
-                newGame();
+                playCinematic(Cinematic::Briefing);
                 break;
             case Load:
                 openSlots(SaveMenu::Mode::Load);
@@ -371,12 +405,7 @@ namespace
             hud.target = target;
             playEncounter(events);
             if (level->actors.victoryTicks == 0) playCinematic(Cinematic::Ending);
-            else if (level->actors.stats.health == 0)
-            {
-                screen = Screen::MainMenu;
-                message = "You were killed. Select New Game to restart.";
-                audio.playMusic("INTRO.XFM", true);
-            }
+            else if (level->actors.stats.health == 0) playCinematic(Cinematic::Defeat);
         }
 
         void movePlayer(double forward, double sideways)
@@ -455,7 +484,7 @@ namespace
             return false;
         }
 
-        bool click(Int2 point)
+        void click(Int2 point)
         {
             message.clear();
             if (screen == Screen::MainMenu)
@@ -504,20 +533,14 @@ namespace
             {
                 finishSlotAction(saveMenu.click(point, *this));
             }
-            else if (screen == Screen::Cinematic) nextClip();
-            else if (screen == Screen::Victory) finishVictory();
+            else if (screen == Screen::Cinematic) skipCinematic();
+            else if (screen == Screen::Victory) showMainMenu();
             else if (screen == Screen::ComponentList) showSchematic(false);
             else if (screen == Screen::Schematic)
             {
                 if (Rect(234, 20, 79, 16).contains(point)) screen = Screen::Level;
                 else if (Rect(186, 44, 131, 16).contains(point)) showSchematic(true);
             }
-            else if (!useDoor())
-            {
-                fire();
-                return true;
-            }
-            return false;
         }
 
         void key(SDL_Keycode k)
@@ -542,8 +565,8 @@ namespace
             {
                 finishSlotAction(saveMenu.key(k, *this));
             }
-            else if (screen == Screen::Cinematic) nextClip();
-            else if (screen == Screen::Victory) finishVictory();
+            else if (screen == Screen::Cinematic) skipCinematic();
+            else if (screen == Screen::Victory) showMainMenu();
             else if (screen == Screen::ComponentList) showSchematic(false);
             else if (screen == Screen::Schematic)
             {
@@ -561,10 +584,6 @@ namespace
             else if (screen == Screen::Level && (k == SDLK_e || k == SDLK_SPACE))
             {
                 useDoor();
-            }
-            else if (screen == Screen::Level && (k == SDLK_LCTRL || k == SDLK_RCTRL))
-            {
-                fire();
             }
             else if (screen == Screen::Level && k == SDLK_m)
             {
@@ -633,7 +652,7 @@ namespace
             case Screen::MainMenu: return difficulty;
             case Screen::Setup: return volumeRevision;
             case Screen::Slots: return saveMenu.revision;
-            case Screen::Cinematic: return cinematic->revision;
+            case Screen::Cinematic: return completedCinematicFrames + cinematic->revision;
             case Screen::Schematic:
             case Screen::ComponentList: return static_cast<unsigned>(level->actors.stats.vtecParts.to_ulong());
             default: return 0;
@@ -814,13 +833,38 @@ namespace
         }
     };
 
-    struct CheatInput
+    struct GameplayInput
     {
         std::bitset<SDL_NUM_SCANCODES> held;
         std::optional<std::chrono::steady_clock::time_point> ctrlPressed;
-        bool waiting = false, suppressCtrlFire = false;
+        bool waiting = false, ctrlFiring = false, mouseFiring = false;
 
         bool ctrlDown() const { return held[SDL_SCANCODE_LCTRL] || held[SDL_SCANCODE_RCTRL]; }
+
+        void cancelCtrlFire()
+        {
+            ctrlPressed.reset();
+            ctrlFiring = false;
+        }
+
+        void mouseButton(Game &game, bool down)
+        {
+            if (!down)
+            {
+                mouseFiring = false;
+                return;
+            }
+            if (waiting || mouseFiring) return;
+            game.message.clear();
+            if (game.useDoor()) return;
+            if (!ctrlFiring) game.fire();
+            mouseFiring = true;
+            if (ctrlPressed)
+            {
+                ctrlPressed.reset();
+                ctrlFiring = true;
+            }
+        }
 
         bool handle(Game &game, SDL_Scancode code, bool down)
         {
@@ -828,22 +872,23 @@ namespace
             const bool hadCtrl = ctrlDown();
             held.set(code, down);
             const bool ctrl = ctrlDown();
-            if (ctrl && !hadCtrl)
-            {
-                ctrlPressed = std::chrono::steady_clock::now();
-                suppressCtrlFire = false;
-            }
             // Retail 0ba9 polls the physical scan codes. After accepting a chord it waits for Ctrl and O to be up.
             if (waiting)
             {
                 waiting = ctrl || held[SDL_SCANCODE_O];
                 return true;
             }
+            if (ctrl && !hadCtrl)
+            {
+                if (mouseFiring) ctrlFiring = true;
+                else ctrlPressed = std::chrono::steady_clock::now();
+            }
             auto &stats = game.level->actors.stats;
             auto &cheats = stats.cheats;
             if (!cheats.enabled && held[SDL_SCANCODE_R] && held[SDL_SCANCODE_G] && held[SDL_SCANCODE_K] && held[SDL_SCANCODE_O])
             {
                 cheats.enabled = true;
+                cancelCtrlFire();
                 waiting = true;
                 return true;
             }
@@ -859,30 +904,30 @@ namespace
                     game.touchingStair = false;
                 }
                 else return code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL;
-                ctrlPressed.reset();
+                cancelCtrlFire();
                 waiting = true;
                 return true;
             }
             if (hadCtrl && !ctrl)
             {
-                if (ctrlPressed && !suppressCtrlFire) game.fire(); // A tap without a shortcut.
-                ctrlPressed.reset();
+                if (ctrlPressed) game.fire(); // A tap without a shortcut.
+                cancelCtrlFire();
                 return true;
             }
             return code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL;
         }
 
-        bool triggerHeld(Game &game)
+        bool triggerHeld(Game &game, std::chrono::steady_clock::time_point now)
         {
-            if (game.screen != Screen::Level || !ctrlDown() || waiting || suppressCtrlFire) return false;
-            if (ctrlPressed)
+            if (game.screen != Screen::Level || waiting) return false;
+            // Mouse and Ctrl share the retail trigger. A lone Ctrl press also allows time for a shortcut.
+            if (ctrlPressed && now - *ctrlPressed >= std::chrono::duration<double>(2 * ActorSystem::Tick))
             {
-                // Give a Ctrl-first chord two game ticks before treating a sustained press as the fire button.
-                if (std::chrono::steady_clock::now() - *ctrlPressed < std::chrono::duration<double>(2 * ActorSystem::Tick)) return false;
                 game.fire();
                 ctrlPressed.reset();
+                ctrlFiring = true;
             }
-            return true;
+            return ctrlFiring || mouseFiring;
         }
     };
 
@@ -894,12 +939,12 @@ namespace
         game.sound.load(display.options.getAudio_SoundVolume());
         AdLibDevice::init();
         game.audio.init(game.music.gain(), game.sound.gain(), 16, 0, false, "", "");
-        game.audio.playMusic("INTRO.XFM", true);
+        game.playCinematic(Cinematic::Logos);
         int savedVolumeRevision = game.volumeRevision;
         bool focused = (SDL_GetWindowFlags(display.window.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
         bool captured = false;
-        bool mouseFiring = false;
-        CheatInput cheatInput;
+        bool cursorVisible = true;
+        GameplayInput input;
         SDL_Scancode screenshotKey = SDL_SCANCODE_UNKNOWN;
         std::string screenshotNotice;
         std::chrono::steady_clock::time_point screenshotNoticeUntil{};
@@ -929,6 +974,12 @@ namespace
                 }
                 captured = wanted;
             }
+            const bool showCursor = !focused || game.screen != Screen::Cinematic;
+            if (showCursor != cursorVisible)
+            {
+                SDL_ShowCursor(showCursor ? SDL_ENABLE : SDL_DISABLE);
+                cursorVisible = showCursor;
+            }
         };
         auto last = std::chrono::steady_clock::now();
         while (game.running)
@@ -951,7 +1002,7 @@ namespace
                         if (!e.key.repeat && screenshotKey == SDL_SCANCODE_UNKNOWN)
                         {
                             screenshotKey = scan;
-                            if (wasPlaying && (e.key.keysym.mod & KMOD_CTRL)) cheatInput.suppressCtrlFire = true;
+                            if (wasPlaying && (e.key.keysym.mod & KMOD_CTRL)) input.cancelCtrlFire();
                             takeScreenshot();
                         }
                         continue;
@@ -960,7 +1011,7 @@ namespace
                     const bool modifier = key == SDLK_LGUI || key == SDLK_RGUI || key == SDLK_LCTRL || key == SDLK_RCTRL;
                     if (wasPlaying && scan == SDL_SCANCODE_EQUALS) key = SDLK_EQUALS;
                     if (wasPlaying && scan == SDL_SCANCODE_MINUS) key = SDLK_MINUS;
-                    const bool consumed = wasPlaying && !e.key.repeat && cheatInput.handle(game, scan, down);
+                    const bool consumed = wasPlaying && !e.key.repeat && input.handle(game, scan, down);
                     if (focused && down && !modifier && !consumed && (!e.key.repeat || (game.screen == Screen::Slots &&
                         (key == SDLK_UP || key == SDLK_DOWN || key == SDLK_BACKSPACE)))) game.key(key);
                 }
@@ -988,20 +1039,18 @@ namespace
                         display.renderer.resize(e.window.data1, e.window.data2);
                     }
                 }
-                else if (e.type == SDL_MOUSEMOTION && captured && !cheatInput.waiting)
+                else if (e.type == SDL_MOUSEMOTION && captured && !input.waiting)
                 {
                     display.mouseLook(game.camera, Int2(e.motion.xrel, e.motion.yrel));
                 }
-                else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT)
+                else if ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.button == SDL_BUTTON_LEFT)
                 {
+                    const bool down = e.type == SDL_MOUSEBUTTONDOWN;
                     if (game.screen == Screen::Level)
                     {
-                        if (focused && !cheatInput.waiting)
-                        {
-                            mouseFiring = game.click({0, 0});
-                        }
+                        if (focused) input.mouseButton(game, down);
                     }
-                    else
+                    else if (down)
                     {
                         const double scale = display.window.getLogicalToPixelScale();
                         const Int2 pixel(static_cast<int>(e.button.x * scale), static_cast<int>(e.button.y * scale));
@@ -1012,9 +1061,7 @@ namespace
                         }
                     }
                 }
-                if ((e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) ||
-                    !focused || game.screen != Screen::Level) mouseFiring = false;
-                if (!focused || game.screen != Screen::Level) cheatInput = {};
+                if (!focused || game.screen != Screen::Level) input = {};
                 syncMouse();
                 if (!wasPlaying && focused && game.screen == Screen::Level) last = std::chrono::steady_clock::now();
                 const bool editing = focused && game.screen == Screen::Slots && game.saveMenu.editing();
@@ -1043,7 +1090,7 @@ namespace
             last = now;
             if (focused && game.screen == Screen::Cinematic && !game.cinematic->update(std::min(elapsed, 0.25), game.panel, game.audio))
                 game.nextClip();
-            else if (game.screen == Screen::Level && focused && !cheatInput.waiting)
+            else if (game.screen == Screen::Level && focused && !input.waiting)
             {
                 const uint8_t *keys = SDL_GetKeyboardState(nullptr);
                 const auto held = [&](SDL_Scancode code) { return code != screenshotKey && keys[code]; };
@@ -1056,16 +1103,11 @@ namespace
                 const Double2 before(game.camera.x, game.camera.y);
                 game.movePlayer(forward * speed, sideways * speed);
                 const bool walking = before != Double2(game.camera.x, game.camera.y);
-                const bool triggerHeld = cheatInput.triggerHeld(game) || mouseFiring;
+                const bool triggerHeld = input.triggerHeld(game, now);
                 game.updateLevel(std::min(elapsed, 0.25), walking, triggerHeld);
-                if (game.screen != Screen::Level)
-                {
-                    mouseFiring = false;
-                    cheatInput = {};
-                }
-                syncMouse();
+                if (game.screen != Screen::Level) input = {};
             }
-
+            syncMouse();
             display.window.setTitle((now < screenshotNoticeUntil ? screenshotNotice : game.title()).c_str());
             if (!(SDL_GetWindowFlags(display.window.window) & SDL_WINDOW_MINIMIZED))
             {
@@ -1278,12 +1320,13 @@ namespace
             const auto &stats = launched->level->actors.stats;
             if (!stats.cheats.enabled || stats.cheats.fullMap || stats.cheats.unlimitedAmmo || stats.cheats.noDamage ||
                 stats.weapons.count() != 1) throw std::runtime_error("--cheats changed a starting effect or weapon");
-            CheatInput keys;
+            GameplayInput keys;
             keys.handle(*launched, SDL_SCANCODE_4, true);
             keys.handle(*launched, SDL_SCANCODE_LCTRL, true);
             if (!stats.weapons.all()) throw std::runtime_error("Ctrl+4 still required RGKO with --cheats");
         };
         launched->key(SDLK_n);
+        launched->click({160, 100}); // Skip the new-game briefing.
         checkShortcut();
         launched->key(SDLK_ESCAPE);
         launched->key(SDLK_l);
@@ -1412,7 +1455,7 @@ namespace
         if (actors.weapon.type != WeaponType::Beretta ||
             captureView(display, game)[ammoLabel] != game.level->palette[4].toRGBA())
             throw std::runtime_error("Could not switch back to Beretta");
-        game.key(SDLK_LCTRL);
+        game.fire();
         step(5, true);
         if (actors.stats.ammo[PlayerStats::Bullets] != bullets - 1) throw std::runtime_error("Beretta repeated while held");
         game.key(SDLK_F2);
@@ -1439,8 +1482,7 @@ namespace
         game.key(SDLK_ESCAPE);
         game.key(SDLK_RETURN);
 
-        game.key(SDLK_LCTRL);
-        step(1);
+        game.fire();
         saveGame(directory, file, "Uzi burst", game);
         auto saved = loadGame(file);
         auto &gear = saved.level->actors;
@@ -1463,6 +1505,75 @@ namespace
         game.newGame();
     }
 
+    void checkAutofire(Game &game)
+    {
+        auto &actors = game.level->actors;
+        actors.instances.clear();
+        actors.stats.weapons.set();
+        struct Mode { WeaponType type; int rounds, repeatTicks; bool toggle = false; };
+        // Full trigger cycles from the retail weapon flags and muzzle animations. Zero requires release.
+        constexpr Mode modes[] = {
+            {WeaponType::Beretta, 1, 0}, {WeaponType::Uzi, 2, 2}, {WeaponType::M16, 1, 3}, {WeaponType::M16, 1, 0, true},
+            {WeaponType::AK47, 1, 3}, {WeaponType::AK47, 1, 0, true}, {WeaponType::Spas, 1, 0}, {WeaponType::HK95, 4, 4},
+            {WeaponType::M30, 1, 0}, {WeaponType::Vtec, 1, 2}, {WeaponType::Vtec, 1, 0, true}
+        };
+        for (const Mode &mode : modes)
+        {
+            for (const bool mouseFirst : {false, true})
+            {
+                if (actors.weapon.type != mode.type) actors.selectWeapon(mode.type);
+                actors.stats.singleFire.reset();
+                actors.stats.ammo[PlayerStats::Charge] = 1000;
+                for (int i = 0; i < 16; ++i) game.updateLevel(ActorSystem::Tick);
+                if (mode.toggle) game.key(SDLK_f);
+                const auto &shots = actors.stats.accuracy[static_cast<size_t>(mode.type)].shots;
+                const unsigned before = shots;
+                const auto expectShots = [&](int expected) {
+                    if (shots - before != static_cast<unsigned>(expected))
+                        throw std::runtime_error(std::string("Incorrect trigger shot count for ") + actors.weapon.info().name);
+                };
+                GameplayInput input;
+                const auto press = [&](bool mouse, bool down) {
+                    if (mouse) input.mouseButton(game, down);
+                    else input.handle(game, SDL_SCANCODE_LCTRL, down);
+                };
+                press(mouseFirst, true);
+                const auto afterShortcutWindow = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+                for (int tick = 0; tick <= 12; ++tick)
+                {
+                    if (tick == 6) // Hand off to the other control without releasing the shared trigger.
+                    {
+                        press(!mouseFirst, true);
+                        press(mouseFirst, false);
+                    }
+                    const bool held = input.triggerHeld(game, afterShortcutWindow);
+                    if (!held) throw std::runtime_error("Lost the held trigger");
+                    if (tick > 0) game.updateLevel(ActorSystem::Tick, false, held);
+                    if (mode.repeatTicks == 0) expectShots(1);
+                    else
+                    {
+                        const int frame = tick % mode.repeatTicks;
+                        expectShots((tick / mode.repeatTicks) * mode.rounds + std::min(frame + 1, mode.rounds));
+                        const auto &anim = actors.weapon.animation;
+                        if (anim.currentStateIndex != EquippedWeapon::Firing ||
+                            MathUtils::getInterpolatedIndex(mode.repeatTicks, anim.progressPercent) != frame)
+                            throw std::runtime_error(std::string("Skipped muzzle frame for ") + actors.weapon.info().name);
+                    }
+                }
+                press(!mouseFirst, false);
+                if (input.triggerHeld(game, afterShortcutWindow)) throw std::runtime_error("Trigger stuck after release");
+                for (int i = 0; i < 12; ++i) game.updateLevel(ActorSystem::Tick);
+                const int completed = mode.repeatTicks ? (1 + 12 / mode.repeatTicks) * mode.rounds : 1;
+                expectShots(completed);
+                press(mouseFirst, true);
+                press(mouseFirst, false);
+                for (int i = 0; i < 12; ++i) game.updateLevel(ActorSystem::Tick);
+                expectShots(completed + mode.rounds);
+            }
+        }
+        game.newGame();
+    }
+
     void checkCheats(Display &display, const fs::path &directory)
     {
         auto session = std::make_unique<Game>(directory);
@@ -1473,7 +1584,7 @@ namespace
             throw std::runtime_error("Retail @4 start did not place the player on an open cell");
         auto &actors = game.level->actors;
         auto &s = actors.stats;
-        CheatInput keys;
+        GameplayInput keys;
         const auto command = [&](SDL_Scancode digit) {
             keys.handle(game, SDL_SCANCODE_LCTRL, true);
             keys.handle(game, digit, true);
@@ -1653,6 +1764,24 @@ namespace
             throw std::runtime_error(std::string("Could not destroy ") + enemy.info().name);
     }
 
+    int checkClips(Game &game, Display &display, std::initializer_list<const char *> assets)
+    {
+        int played = 0;
+        for (const char *asset : assets)
+        {
+            if (!Cinematic::isAvailable(asset)) continue;
+            if (game.screen != Screen::Cinematic || std::string_view(game.cinematic->clipName()) != asset)
+                throw std::runtime_error(std::string("Expected cinematic asset ") + asset);
+            display.draw(game);
+            while (game.cinematic->update(0.25, game.panel, game.audio)) {}
+            game.nextClip();
+            ++played;
+        }
+        if (game.screen == Screen::Cinematic)
+            throw std::runtime_error(std::string("Unexpected cinematic asset ") + game.cinematic->clipName());
+        return played;
+    }
+
     void checkCampaign(Game &game, Display &display, const fs::path &saves)
     {
         for (int d = 0; d < 3; ++d)
@@ -1667,17 +1796,6 @@ namespace
         }
         game.activate(Normal);
         game.newGame();
-        const auto playClips = [&]() {
-            int clips = 0;
-            while (game.screen == Screen::Cinematic)
-            {
-                display.draw(game);
-                while (game.cinematic->update(0.25, game.panel, game.audio)) {}
-                game.nextClip();
-                ++clips;
-            }
-            return clips;
-        };
         const auto descend = [&]() {
             const auto &level = *game.level;
             const int next = level.number + 1;
@@ -1717,9 +1835,8 @@ namespace
                 if (before == stats.vtecParts) continue;
                 if (stats.vtecParts.all())
                 {
-                    const int played = playClips();
-                    if (played != Cinematic::isAvailable("vtec.flc") ||
-                        !stats.weapons.test(static_cast<int>(WeaponType::Vtec))) throw std::runtime_error("PPC assembly failed");
+                    checkClips(game, display, {"vtec.flc"});
+                    if (!stats.weapons.test(static_cast<int>(WeaponType::Vtec))) throw std::runtime_error("PPC assembly failed");
                 }
                 else if (game.screen != Screen::Schematic) throw std::runtime_error("Missing component schematic");
                 if (game.screen == Screen::Schematic) game.key(SDLK_RETURN);
@@ -1745,17 +1862,21 @@ namespace
         fs::remove(file);
         game.enterLevel();
         for (int i = 0; i < 7; ++i) game.updateLevel(ActorSystem::Tick);
-        const int clips = playClips();
-        int available = 0;
-        for (const auto name : {"metdeath.flc", "runelev.flc", "seq.flc", "getcar.flc", "ctest.flc",
-                                "tunnel.flc", "cybor.flc", "endflc.flc", "handwin.flc"})
-            if (Cinematic::isAvailable(name)) ++available;
-        if (game.screen != Screen::Victory || clips != available) throw std::runtime_error("Incomplete retail ending");
+        const int clips = checkClips(game, display, {"metdeath.flc", "runelev.flc", "seq.flc", "getcar.flc", "ctest.flc",
+                                                      "tunnel.flc", "cybor.flc", "endflc.flc", "handwin.flc"});
+        if (game.screen != Screen::Victory) throw std::runtime_error("Missing victory score screen");
         display.draw(game);
         game.key(SDLK_RETURN);
         if (game.screen != Screen::MainMenu) throw std::runtime_error("Could not leave the ending");
         std::cout << "All 14 V-Tec parts, five late-game encounters and victory verified (" << clips << " ending clips)\n";
         game.level->actors.stats.cheats = {};
+        game.newGame();
+        game.level->actors.stats.health = 0;
+        game.updateLevel(ActorSystem::Tick);
+        const int defeat = checkClips(game, display, {"pcdeath.flc", "DEATHTX1.IMG", "nuke1.flc", "nuke2.flc",
+                                                       "nukted.flc", "DEATHTX2.IMG", "nukt800.flc"});
+        if (game.screen != Screen::MainMenu) throw std::runtime_error("Could not leave the defeat sequence");
+        std::cout << "Defeat verified (" << defeat << " scenes)\n";
         game.newGame();
     }
 
@@ -1763,7 +1884,11 @@ namespace
     {
         Display display(vulkan, true);
         game.freeLook = display.modernInterface;
-        game.screen = Screen::MainMenu;
+        game.playCinematic(Cinematic::Logos);
+        const int intro = checkClips(game, display, {"logo1.flc", "logo2.flc", "pan_down.flc", "away.flc", "bomb.flc",
+            "skynet.flc", "rentry.flc", "timedis.flc", "INTXT01.IMG", "INTXT02.IMG", "desert.flc", "hand.flc",
+            "INTXT06.IMG", "INTXT07.IMG", "INTXT08.IMG", "cheyenne.flc", "morph.flc"});
+        if (game.screen != Screen::MainMenu) throw std::runtime_error("Intro did not reach the main menu");
         const auto screenshots = saves / "screenshots";
         const auto menu = captureView(display, game, screenshots);
         size_t menuMatches = 0;
@@ -1779,6 +1904,9 @@ namespace
 
         const Rect &button = MainButtons[NewGame].bounds;
         game.click({button.x + 1, button.y + 1});
+        const int briefing = checkClips(game, display, {"INTXT03.IMG", "INTXT04.IMG", "INTXT05.IMG"});
+        if (game.screen != Screen::Level) throw std::runtime_error("Briefing did not start the level");
+        std::cout << "Opening verified (" << intro << " intro scenes, " << briefing << " briefing cards)\n";
         auto opening = captureView(display, game, screenshots);
         // These rows show only the 3D world, even with the retail HUD enabled.
         const auto world = opening.begin() + 50 * ScreenWidth;
@@ -1840,6 +1968,7 @@ namespace
         checkLevelInteractions(game, display);
         checkSavedGames(game, display, saves);
         checkFloorTwoEquipment(game, display, saves);
+        checkAutofire(game);
         checkCheats(display, saves);
         checkCampaign(game, display, saves);
         return opening;
@@ -2056,6 +2185,7 @@ int main(int argc, char **argv)
             checkRenderers(*game, modern, saves);
             std::cout << "Save, resume, overwrite, delete and damaged-file recovery verified\n";
             std::cout << "Floor 2 Uzi, V-Tec schematic and saved equipment verified\n";
+            std::cout << "Ctrl and left mouse verified for all eight weapons and firing modes\n";
             std::cout << "Retail cheat chords, full map, eight weapons, access and saved flags verified\n";
             const auto &l = *game->level;
             std::cout << l.name << " | " << l.info << " | " << l.width << "x" << l.height << " | spawn " << l.startX
