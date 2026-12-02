@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "Actors.h"
 #include "../Utilities/Palette.h"
 
 namespace Rampage
@@ -36,11 +37,14 @@ namespace Rampage
         std::array<std::string, 256> sounds;
         std::vector<Sprite> sprites;
         std::vector<Placement> placements;
+        std::vector<bool> solidFlats;
+        ActorSystem actors;
         Palette palette;
 
         bool contains(int x, int y) const;
         int wallTexture(int x, int y) const;
         bool isDoor(int x, int y) const;
+        bool blocksActor(int x, int y) const;
     };
 
     Level loadOpeningLevel();

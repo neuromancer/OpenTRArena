@@ -26,6 +26,7 @@ add_subdirectory(components)
 set(src OpenTESArena/src)
 add_executable(rampage
     ${src}/Rampage/Main.cpp
+    ${src}/Rampage/Actors.cpp
     ${src}/Rampage/Music.cpp
     ${src}/Rampage/Level.cpp
     ${src}/Rampage/LevelRenderer.cpp
@@ -36,6 +37,7 @@ add_executable(rampage
     ${src}/Assets/IMGFile.cpp
     ${src}/Assets/COLFile.cpp
     ${src}/Assets/VOCFile.cpp
+    ${src}/Assets/TextureAsset.cpp
     ${src}/Audio/AudioManager.cpp)
 target_include_directories(rampage PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" ${SDL2_INCLUDE_DIR})
 target_link_libraries(rampage PRIVATE components ${SDL2_LIBRARY} ADLMIDI)
@@ -48,6 +50,7 @@ endif()
 
 # The same renderer, camera, window and draw commands used by the original engine.
 set(render_sources
+    Entities/EntityAnimationDefinition Entities/EntityAnimationInstance
     Rendering/Renderer Rendering/RendererUtils Rendering/Window Rendering/RenderBackend
     Rendering/RenderBuffer Rendering/RenderCamera Rendering/RenderDrawCall Rendering/RenderDrawCommand
     Rendering/RenderFrameSettings Rendering/RenderInitSettings Rendering/RenderMaterialUtils
@@ -86,6 +89,6 @@ if(BUILD_TESTING)
     if(EXISTS "${test_data}/GLOBAL.BSA" AND EXISTS "${test_data}/GAME.MIF")
         add_test(NAME retail_opening COMMAND rampage --check "${test_data}")
         set_tests_properties(retail_opening PROPERTIES PASS_REGULAR_EXPRESSION
-            "Cyberdyne Ground Level .* level1[.]inf .* 100x100 .* spawn 16[.]5,28[.]5 .* 622 flats .* FLOR f7be0bd9 MAP1 3fb4d6ce MENU eb80f672")
+            "Cyberdyne Ground Level .* level1[.]inf .* 100x100 .* spawn 16[.]5,28[.]5 .* 522 flats .* 100 enemies .* FLOR f7be0bd9 MAP1 3fb4d6ce MENU eb80f672")
     endif()
 endif()

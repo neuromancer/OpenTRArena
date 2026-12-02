@@ -19,7 +19,7 @@ void Rampage::moveCamera(const Level &level, Camera &camera, double forward, dou
             for (double cx : {x - radius, x + radius})
             {
                 const int mx = static_cast<int>(std::floor(cx)), my = static_cast<int>(std::floor(cy));
-                if (!level.contains(mx, my) || level.wallTexture(mx, my) >= 0)
+                if (level.blocksActor(mx, my))
                 {
                     return false;
                 }

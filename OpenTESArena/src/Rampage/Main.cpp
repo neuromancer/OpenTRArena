@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -153,7 +154,7 @@ namespace
         Camera camera{};
         Screen screen = Screen::MainMenu, returnFromSetup = Screen::MainMenu, returnFromSlots = Screen::MainMenu;
         int difficulty = Normal;
-        bool running = true;
+        bool running = true, freeLook = false;
         std::string message;
 
         void newGame()
@@ -163,7 +164,9 @@ namespace
             // Retail heading 0x80 has a positive X and zero Y forward component.
             camera = {level->startX, level->startY, 0.0};
             screen = Screen::Level;
+            message.clear();
             audio.playMusic(explorationMusic(level->number), true);
+            updateActors(ActorSystem::Tick);
         }
 
         void back()
@@ -216,13 +219,50 @@ namespace
             }
         }
 
-        void useDoor()
+        void playEncounter(const EncounterEvents &events)
         {
+            for (const int slot : events.sounds)
+            {
+                audio.playSoundOneShot(level->sounds[slot]);
+            }
+            if (events.music >= 0)
+            {
+                const std::string cue = events.music == 0 ? explorationMusic(level->number) :
+                                        "COMBAT_" + std::to_string(events.music) + ".XFM";
+                audio.playMusic(cue, true);
+            }
+        }
+
+        void updateActors(double dt)
+        {
+            if (screen != Screen::Level) return;
+            EncounterEvents events;
+            level->actors.update(*level, camera, dt, events);
+            playEncounter(events);
+            if (level->actors.playerHealth == 0)
+            {
+                screen = Screen::MainMenu;
+                message = "You were killed. Select New Game to restart.";
+                audio.playMusic("INTRO.XFM", true);
+            }
+        }
+
+        void fire()
+        {
+            EncounterEvents events;
+            level->actors.fire(*level, camera, freeLook, events);
+            playEncounter(events);
+        }
+
+        bool useDoor()
+        {
+            const auto revision = level->wallRevision;
             const std::string effect = openDoor(*level, camera);
             if (!effect.empty())
             {
                 audio.playSoundOneShot(effect);
             }
+            return revision != level->wallRevision;
         }
 
         void click(int x, int y)
@@ -278,9 +318,9 @@ namespace
                     message = "No saved games";
                 }
             }
-            else
+            else if (!useDoor())
             {
-                useDoor();
+                fire();
             }
         }
 
@@ -314,6 +354,10 @@ namespace
             {
                 useDoor();
             }
+            else if (screen == Screen::Level && (k == SDLK_LCTRL || k == SDLK_RCTRL))
+            {
+                fire();
+            }
             else if ((screen == Screen::Setup || screen == Screen::Slots) && k == SDLK_RETURN)
             {
                 back();
@@ -343,7 +387,9 @@ namespace
             {
                 return base + " - " + message;
             }
-            return screen == Screen::Level ? base + " - " + level->name : base;
+            if (screen != Screen::Level) return base;
+            return base + " - " + level->name + " | Health " + std::to_string(level->actors.playerHealth) +
+                   " | Beretta " + std::to_string(level->actors.ammunition);
         }
     };
 
@@ -507,6 +553,7 @@ namespace
     void play(Game &game, bool modern)
     {
         Display display(modern, false);
+        game.freeLook = display.modernInterface;
         game.music.load(display.options.getAudio_MusicVolume());
         game.sound.load(display.options.getAudio_SoundVolume());
         AdLibDevice::init();
@@ -595,7 +642,8 @@ namespace
                 break;
             }
             const auto now = std::chrono::steady_clock::now();
-            const double dt = std::min(std::chrono::duration<double>(now - last).count(), 0.05);
+            const double elapsed = std::chrono::duration<double>(now - last).count();
+            const double dt = std::min(elapsed, 0.05);
             last = now;
             if (game.screen == Screen::Level && focused)
             {
@@ -607,6 +655,8 @@ namespace
                 const double speed =
                     dt * (keys[SDL_SCANCODE_LSHIFT] ? 4.0 : 2.3) / std::max(1.0, std::hypot(forward, sideways));
                 moveCamera(*game.level, game.camera, forward * speed, sideways * speed);
+                game.updateActors(std::min(elapsed, 0.25));
+                syncMouse();
             }
 
             display.window.setTitle(game.title().c_str());
@@ -674,6 +724,32 @@ namespace
             {
                 throw std::runtime_error("Vulkan view did not respond to horizontal and vertical mouselook");
             }
+        }
+
+        // The Seeker in the room south of the entrance has a clear approach from the east.
+        auto &actors = game.level->actors.instances;
+        const auto skimmers = std::count_if(actors.begin(), actors.end(), [](const Actor &actor) {
+            return actor.type == ActorType::Skimmer;
+        });
+        const auto seeker = std::find_if(actors.begin(), actors.end(), [](const Actor &actor) {
+            return actor.type == ActorType::Seeker && actor.position == Int2(17 * 128 + 64, 36 * 128 + 64);
+        });
+        if (skimmers != 49 || actors.size() - skimmers != 51 || seeker == actors.end())
+        {
+            throw std::runtime_error("Ground Level enemy placements differ from the retail map");
+        }
+        game.camera = {19.5, 36.5, std::numbers::pi};
+        const Int2 spawn = seeker->position;
+        game.updateActors(ActorSystem::Tick);
+        const auto approaching = captureView(display, game);
+        seeker->active = false;
+        const auto room = captureView(display, game);
+        seeker->active = true;
+        game.updateActors(ActorSystem::Tick);
+        if (!seeker->seesPlayer || seeker->position == spawn || room == approaching ||
+            approaching == captureView(display, game))
+        {
+            throw std::runtime_error("The Seeker did not appear and pursue a stationary player");
         }
         return opening;
     }
@@ -839,7 +915,7 @@ int main(int argc, char **argv)
             checkRenderers(*game, modern);
             const auto &l = *game->level;
             std::cout << l.name << " | " << l.info << " | " << l.width << "x" << l.height << " | spawn " << l.startX
-                      << "," << l.startY << " | " << l.placements.size() << " flats"
+                      << "," << l.startY << " | " << l.placements.size() << " flats | " << l.actors.instances.size() << " enemies"
                       << " | FLOR " << std::hex << layerHash(l.floors) << " MAP1 " << layerHash(l.walls) << " MENU "
                       << menuHash(game->menu) << "\n";
         }

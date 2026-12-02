@@ -1,6 +1,8 @@
 # OpenTRArena
 
-OpenTRArena is a native port of Bethesda’s *The Terminator: Rampage*. It uses OpenTESArena’s Vulkan and software renderers with the full retail game's maps, textures, sprites, and menus. **New Game** opens **Cyberdyne Ground Level**. Combat, saving, and floor transitions are still in development. [Upstream OpenTESArena](https://github.com/afritz1/OpenTESArena)
+OpenTRArena is a native port of Bethesda’s *The Terminator: Rampage*. It uses OpenTESArena’s Vulkan and software renderers with the full retail game's maps, textures, sprites, and menus. **New Game** opens **Cyberdyne Ground Level**. [Upstream OpenTESArena](https://github.com/afritz1/OpenTESArena)
+
+The ground level has 49 Skimmers and 51 Seekers at their retail map locations. Skimmers turn to fire and change position. Seekers pursue you and explode on contact. Both can be destroyed with the starting Beretta. The window title shows your health and ammunition. Later floors, their enemy types, additional weapons, and saved games are still in development.
 
 ## Build and play
 
@@ -18,7 +20,7 @@ Pass a directory containing **GLOBAL.BSA** and **GAME.MIF** from the full game. 
 
 `--modern` enables Vulkan at window resolution and horizontal and vertical mouselook. The renderer prints the selected GPU at startup. Launch without the flag for the classic software view and keyboard turning.
 
-Both modes play the retail intro music at the main menu and switch to the first floor’s exploration theme when you start a game. Menu buttons and doors use the original sound effects. In **Setup**, click **Music On** or **Sound On** to mute or unmute each one, or click a volume step to set its level. The game saves these settings between sessions.
+Both modes play the retail intro music at the main menu and the exploration theme on the first floor. Enemies that spot you trigger combat music. Menu buttons, doors, gunfire, and enemies use the retail sound effects. In **Setup**, click **Music On** or **Sound On** to mute or unmute each one, or click a volume step to set its level. The game saves these settings between sessions.
 
 | Action | Input |
 | --- | --- |
@@ -26,6 +28,7 @@ Both modes play the retail intro music at the main menu and switch to the first 
 | Walk / strafe | W and S or Up and Down / A and D |
 | Look / run | Mouse in modern mode, Left and Right to turn / hold left Shift |
 | Open a nearby door | E, Space, or left click |
+| Fire the Beretta | Ctrl, or left click when not opening a door |
 | Release the mouse and open setup | Esc or Tab |
 | Return to the level | Continue, Enter, or Esc |
 
@@ -36,6 +39,6 @@ Both modes play the retail intro music at the main menu and switch to the first 
 ./build/rampage --modern --check /path/to/retail-game
 ```
 
-The first command checks the menu and opening level with SDL’s headless driver. It also renders samples from each of the 14 retail FM cues and decodes all 77 sound effects without opening an audio device. The second command also opens a Vulkan window, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
+The first command checks the menu, enemy placements, and a visible Seeker pursuing a stationary player with SDL’s headless driver. It also renders samples from each of the 14 retail FM cues and decodes all 77 sound effects without opening an audio device. The second command repeats the encounter on Vulkan, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
 
 The fork's build rules live in `cmake/Rampage.cmake`, and its game-specific code lives in `OpenTESArena/src/Rampage`. The top-level build selects Rampage by default.

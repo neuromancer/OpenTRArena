@@ -35,6 +35,9 @@ namespace Rampage
         std::vector<RenderDrawCall> visible;
         RenderFrameSettings settings;
         UniformBufferID transformBuffer = -1;
+        UniformBufferID actorTransformBuffer = -1;
+        VertexAttributeBufferID mirroredTexCoords = -1;
+        std::vector<Matrix4d> actorTransforms;
         RenderMaterialInstanceID fullBrightness = -1;
         uint64_t wallRevision = 0;
         double lastAngle;

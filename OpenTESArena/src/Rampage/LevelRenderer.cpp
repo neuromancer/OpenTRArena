@@ -94,6 +94,12 @@ namespace
         call.transformIndex = index;
         return call;
     }
+
+    Matrix4d billboardTransform(Double3 feet, const Sprite &sprite, const Double3 &origin, const Matrix4d &rotation)
+    {
+        const auto position = Matrix4d::translation(feet.x - origin.x, feet.y - origin.y, feet.z - origin.z);
+        return position * (rotation * Matrix4d::scale(1.0, sprite.height / 128.0, sprite.width / 128.0));
+    }
 } // namespace
 
 Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
@@ -153,6 +159,17 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
     constexpr double normals[12] = {};
     constexpr double uvs[] = {0, 0, 0, 1, 1, 1, 1, 0};
     uploadMesh(renderer, billboard, corners, normals, uvs, MeshUtils::DefaultQuadVertexIndices);
+    if (!level.actors.instances.empty())
+    {
+        actorTransforms.resize(level.actors.instances.size());
+        actorTransformBuffer = checked(renderer.createUniformBufferMatrix4s(static_cast<int>(actorTransforms.size())));
+        constexpr double mirrored[] = {1, 0, 1, 1, 0, 1, 0, 0};
+        mirroredTexCoords = checked(renderer.createVertexAttributeBuffer(4, 2));
+        if (!renderer.populateVertexAttributeBuffer(mirroredTexCoords, mirrored))
+        {
+            throw std::runtime_error("Could not upload mirrored actor texture coordinates");
+        }
+    }
     rebuild(level);
 }
 
@@ -163,6 +180,8 @@ Rampage::LevelRenderer::~LevelRenderer()
         mesh.freeBuffers(renderer);
     }
     billboard.freeBuffers(renderer);
+    if (mirroredTexCoords >= 0) renderer.freeVertexAttributeBuffer(mirroredTexCoords);
+    if (actorTransformBuffer >= 0) renderer.freeUniformBuffer(actorTransformBuffer);
     for (int material : materials)
     {
         if (material >= 0)
@@ -237,16 +256,15 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         rebuild(level);
     }
     const Double3 origin = camera.floatingOriginPoint;
+    const Matrix4d rotation = Matrix4d::yRotation(angle);
     if (angle != lastAngle || origin != lastOrigin)
     {
         transforms[0] = Matrix4d::translation(-origin.x, -origin.y, -origin.z);
-        const Matrix4d rotation = Matrix4d::yRotation(angle);
         for (size_t i = 0; i < level.placements.size(); ++i)
         {
             const auto &p = level.placements[i];
             const auto &s = level.sprites[p.sprite];
-            const auto position = Matrix4d::translation(p.x + 0.5 - origin.x, -origin.y, p.y + 0.5 - origin.z);
-            transforms[1 + i] = position * (rotation * Matrix4d::scale(1.0, s.height / 128.0, s.width / 128.0));
+            transforms[1 + i] = billboardTransform({p.x + 0.5, 0.0, p.y + 0.5}, s, origin, rotation);
         }
         if (!renderer.populateUniformBufferMatrix4s(transformBuffer, transforms))
         {
@@ -264,6 +282,30 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         {
             visible.push_back(object.call);
         }
+    }
+    const Int2 viewer(static_cast<int>(camera.worldPoint.x * ActorSystem::Units),
+                      static_cast<int>(camera.worldPoint.z * ActorSystem::Units));
+    int drawn = 0;
+    for (const Actor &actor : level.actors.instances)
+    {
+        if (!actor.active) continue;
+        const ActorView view = level.actors.view(actor, viewer);
+        const Sprite &sprite = level.sprites[view.sprite];
+        const Double3 feet(actor.position.x / 128.0, actor.elevation / 128.0, actor.position.y / 128.0);
+        const double w = sprite.width / 128.0, h = sprite.height / 128.0;
+        BoundingBox3D bounds;
+        bounds.init(feet + Double3(0, h * 0.5, 0), w, h, w);
+        bool inside, outside;
+        RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
+        if (outside) continue;
+        actorTransforms[drawn] = billboardTransform(feet, sprite, origin, rotation);
+        auto call = makeCall(billboard, materials[level.tiles.size() + view.sprite], fullBrightness, actorTransformBuffer, drawn++);
+        if (view.mirrored) call.texCoordBufferID = mirroredTexCoords;
+        visible.push_back(call);
+    }
+    if (drawn > 0 && !renderer.populateUniformBufferMatrix4s(actorTransformBuffer, actorTransforms))
+    {
+        throw std::runtime_error("Could not position Rampage actors");
     }
     RenderDrawCommandList commands;
     commands.addDrawCalls(visible);

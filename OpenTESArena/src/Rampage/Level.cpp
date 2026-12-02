@@ -190,6 +190,31 @@ namespace
         throw std::runtime_error("Cannot decode opening-level sprite " + name);
     }
 
+    void readActorAnimation(Rampage::Level &level, Rampage::ActorDefinition &def, const std::string &name,
+                            const char *stateName, bool loop, int singleFrame = -1)
+    {
+        CFAFile cfa;
+        if (!cfa.init(name.c_str()) || singleFrame >= cfa.getImageCount())
+        {
+            throw std::runtime_error("Invalid actor animation " + name);
+        }
+        const int count = singleFrame < 0 ? cfa.getImageCount() : 1;
+        const int state = def.animation.addState(stateName, count * Rampage::ActorSystem::Tick, loop);
+        const int list = def.animation.addKeyframeList(state, false);
+        const int w = cfa.getWidth(), h = cfa.getHeight();
+        for (int i = 0; i < count; ++i)
+        {
+            const int frame = singleFrame < 0 ? i : singleFrame;
+            if (def.animation.addKeyframe(list, TextureAsset(name, frame), w / 128.0, h / 128.0) < 0)
+            {
+                throw std::runtime_error("Too many actor keyframes in " + name);
+            }
+            const uint8_t *pixels = cfa.getPixels(frame);
+            def.sprites.push_back(static_cast<int>(level.sprites.size()));
+            level.sprites.push_back({w, h, std::vector<uint8_t>(pixels, pixels + w * h)});
+        }
+    }
+
     void readDefinitions(Rampage::Level &level)
     {
         bool archived;
@@ -207,6 +232,8 @@ namespace
         std::istringstream lines(text);
         std::string line, section;
         std::vector<std::string> flatNames;
+        std::array<int, 64> itemFlats;
+        itemFlats.fill(-1);
         for (; std::getline(lines, line);)
         {
             std::istringstream tokens(line);
@@ -235,6 +262,14 @@ namespace
                         level.doorTypes.emplace(static_cast<int>(level.tiles.size()), type);
                     }
                 }
+                else if (word == "*ITEM" && section == "@FLATS")
+                {
+                    int item;
+                    if (tokens >> item && item >= 0 && item < static_cast<int>(itemFlats.size()))
+                    {
+                        itemFlats[item] = static_cast<int>(flatNames.size());
+                    }
+                }
                 continue;
             }
             if (section == "@FLOORS" || section == "@WALLS")
@@ -244,6 +279,17 @@ namespace
             else if (section == "@FLATS")
             {
                 flatNames.emplace_back(word.front() == '-' ? word.substr(1) : word);
+                bool solid = false;
+                for (std::string modifier; tokens >> modifier && modifier.front() != '#';)
+                {
+                    if (modifier.starts_with("F:") || modifier.starts_with("f:"))
+                    {
+                        int flags = 0;
+                        std::istringstream(modifier.substr(2)) >> flags;
+                        solid = (flags & 1) != 0;
+                    }
+                }
+                level.solidFlats.push_back(solid);
             }
             else if (section == "@SOUND")
             {
@@ -260,6 +306,32 @@ namespace
         }
 
         level.sprites.resize(flatNames.size());
+        // G.EXE 16b6 matches MAP1 flats against INF items 12..18. Floor one uses the first two.
+        for (int type = 0; type < static_cast<int>(level.actors.definitions.size()); ++type)
+        {
+            const int flat = itemFlats[12 + type];
+            if (flat < 0)
+            {
+                continue;
+            }
+            if (flat + 1 >= static_cast<int>(flatNames.size()))
+            {
+                throw std::runtime_error("Missing enemy or explosion flat in " + level.info);
+            }
+            auto &def = level.actors.definitions[type];
+            def.animation.init("Live");
+            readActorAnimation(level, def, flatNames[flat], "Live", true);
+            if (def.animation.keyframeCount != (type == 0 ? 6 : 11))
+            {
+                throw std::runtime_error("Unexpected frame count in " + flatNames[flat]);
+            }
+            readActorAnimation(level, def, flatNames[flat + 1], "Explosion", false);
+            if (itemFlats[50] >= 0)
+            {
+                readActorAnimation(level, def, flatNames.at(itemFlats[50]), "Debris", false, type);
+            }
+            def.animation.populateLinearizedIndices();
+        }
         for (int y = 0; y < level.height; ++y)
         {
             for (int x = 0; x < level.width; ++x)
@@ -278,6 +350,13 @@ namespace
                 if (index >= flatNames.size())
                 {
                     throw std::runtime_error("MIF flat index outside " + level.info);
+                }
+                if ((level.walls[cell] >> 8) == 0x80 &&
+                    (static_cast<int>(index) == itemFlats[12] || static_cast<int>(index) == itemFlats[13]))
+                {
+                    const auto type = static_cast<int>(index) == itemFlats[12] ? Rampage::ActorType::Skimmer : Rampage::ActorType::Seeker;
+                    level.actors.spawn(type, x, y);
+                    continue;
                 }
                 level.placements.push_back({x, y, static_cast<int>(index)});
                 auto &sprite = level.sprites[index];
@@ -312,6 +391,22 @@ int Rampage::Level::wallTexture(int x, int y) const
 bool Rampage::Level::isDoor(int x, int y) const
 {
     return contains(x, y) && (walls[y * width + x] >> 12) == 0xB;
+}
+
+bool Rampage::Level::blocksActor(int x, int y) const
+{
+    if (!contains(x, y) || wallTexture(x, y) >= 0)
+    {
+        return true;
+    }
+    const int cell = y * width + x;
+    const int floorFlat = (floors[cell] & 0xFF) - 1;
+    if (floorFlat >= 0 && floorFlat < static_cast<int>(solidFlats.size()) && solidFlats[floorFlat])
+    {
+        return true;
+    }
+    const uint16_t word = walls[cell];
+    return (word >> 12) == 8 && (word & 0xFF) < solidFlats.size() && solidFlats[word & 0xFF];
 }
 
 Rampage::Level Rampage::loadOpeningLevel()
