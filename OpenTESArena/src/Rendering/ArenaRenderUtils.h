@@ -163,7 +163,10 @@ namespace ArenaRenderUtils
 	double getDistantAmbientPercent(const Clock &clock);
 
 	// Used with ghosts and some sky objects.
-	bool isLightLevelTexel(uint8_t texel);
+	constexpr bool isLightLevelTexel(uint8_t texel)
+	{
+		return texel >= PALETTE_INDEX_LIGHT_LEVEL_LOWEST && texel <= PALETTE_INDEX_LIGHT_LEVEL_HIGHEST;
+	}
 
 	bool isPuddleTexel(uint8_t texel);
 

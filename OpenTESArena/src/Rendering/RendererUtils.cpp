@@ -9,8 +9,6 @@
 #include "../Math/BoundingBox.h"
 #include "../Math/Constants.h"
 #include "../Utilities/Platform.h"
-#include "../Voxels/VoxelChunk.h"
-#include "../Weather/WeatherInstance.h"
 
 #include "components/debug/Debug.h"
 

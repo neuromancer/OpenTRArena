@@ -13,14 +13,6 @@ class Renderer;
 
 struct RenderCamera;
 
-struct RenderLight
-{
-	WorldDouble3 position;
-	double startRadius, endRadius;
-
-	RenderLight();
-};
-
 struct RenderLightEntry
 {
 	RenderLight light;

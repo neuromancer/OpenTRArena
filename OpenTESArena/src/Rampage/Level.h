@@ -1,0 +1,44 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "../Utilities/Palette.h"
+
+namespace Rampage
+{
+    constexpr int TileSize = 64;
+    using Tile = std::array<uint8_t, TileSize * TileSize>;
+
+    struct Sprite
+    {
+        int width = 0, height = 0;
+        std::vector<uint8_t> pixels;
+    };
+
+    struct Placement
+    {
+        int x, y, sprite;
+    };
+
+    struct Level
+    {
+        std::string name, info;
+        int number = 0, width = 0, height = 0, ceiling = -1;
+        double startX = 0.0, startY = 0.0;
+        std::vector<uint16_t> floors, walls;
+        uint64_t wallRevision = 0;
+        std::vector<Tile> tiles;
+        std::vector<Sprite> sprites;
+        std::vector<Placement> placements;
+        Palette palette;
+
+        bool contains(int x, int y) const;
+        int wallTexture(int x, int y) const;
+        bool isDoor(int x, int y) const;
+    };
+
+    Level loadOpeningLevel();
+} // namespace Rampage

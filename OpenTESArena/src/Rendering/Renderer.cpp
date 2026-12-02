@@ -6,7 +6,6 @@
 #include "RenderBackendType.h"
 #include "RenderBuffer.h"
 #include "RenderCamera.h"
-#include "RenderLightManager.h"
 #include "Renderer.h"
 #include "RendererUtils.h"
 #include "RenderFrameSettings.h"

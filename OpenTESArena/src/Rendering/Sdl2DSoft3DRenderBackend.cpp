@@ -29,7 +29,7 @@ namespace
 		// Automatically choose the best driver. Generally Direct3D on Windows, OpenGL on Linux, Metal on macOS.
 		constexpr int bestDriver = -1;
 
-		SDL_Renderer *renderer = SDL_CreateRenderer(window, bestDriver, SDL_RENDERER_ACCELERATED);
+		SDL_Renderer *renderer = SDL_CreateRenderer(window, bestDriver, 0);
 		if (renderer == nullptr)
 		{
 			DebugLogErrorFormat("Couldn't create SDL_Renderer with default driver (%s).", SDL_GetError());
@@ -243,7 +243,15 @@ Surface Sdl2DSoft3DRenderBackend::getScreenshot() const
 	Surface screenshot = Surface::createWithFormat(windowDims.x, windowDims.y, RendererUtils::DEFAULT_BPP, RendererUtils::DEFAULT_PIXELFORMAT);
 	SDL_Surface *screenshotSurface = screenshot.get();
 
+	// The window back buffer is undefined after present. The completed frame is still in nativeTexture.
+	SDL_Texture *previousTarget = SDL_GetRenderTarget(this->renderer);
+	if (SDL_SetRenderTarget(this->renderer, this->nativeTexture) != 0)
+	{
+		DebugLogErrorFormat("Couldn't select the screenshot render target (%s).", SDL_GetError());
+		return Surface();
+	}
 	const int status = SDL_RenderReadPixels(this->renderer, nullptr, screenshotSurface->format->format, screenshotSurface->pixels, screenshotSurface->pitch);
+	SDL_SetRenderTarget(this->renderer, previousTarget);
 	if (status != 0)
 	{
 		DebugLogErrorFormat("Couldn't apply SDL_RenderReadPixels() to screenshot (%s).", SDL_GetError());

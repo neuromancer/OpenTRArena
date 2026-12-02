@@ -2440,12 +2440,13 @@ namespace
 
 		for (int i = 0; i < N; i++)
 		{
-			texelX[i] = static_cast<int>(uFract[i] * texture.widthReal);
+			// A wrapped coordinate just below zero can round to exactly 1.0.
+			texelX[i] = static_cast<int>(std::min(static_cast<double>(texture.widthMinusOne), uFract[i] * texture.widthReal));
 		}
 
 		for (int i = 0; i < N; i++)
 		{
-			texelY[i] = static_cast<int>(vFract[i] * texture.heightReal);
+			texelY[i] = static_cast<int>(std::min(static_cast<double>(texture.heightMinusOne), vFract[i] * texture.heightReal));
 		}
 
 		for (int i = 0; i < N; i++)
@@ -3788,7 +3789,11 @@ namespace
 				const int frameBufferClearStartY = (workerIndex * frameBufferClearRowsPerWorker) + std::min(workerIndex, frameBufferClearRowsRemainder);
 				const int frameBufferClearRowCount = frameBufferClearRowsPerWorker + (workerIndex < frameBufferClearRowsRemainder ? 1 : 0);
 
-				// Don't have to clear color buffer since there's always a sky mesh.
+				// Indoor scenes can leave pixels uncovered. Start with palette index zero, as Vulkan does.
+				const int startPixel = frameBufferClearStartY * g_frameBufferWidth;
+				const int pixelCount = frameBufferClearRowCount * g_frameBufferWidth;
+				std::fill_n(g_paletteIndexBuffer + startPixel, pixelCount, uint8_t(0));
+				std::fill_n(g_colorBuffer + startPixel, pixelCount, g_paletteTexture->texels32Bit[0]);
 				double *depthBufferClearStart = g_depthBuffer + (frameBufferClearStartY * g_frameBufferWidth);
 				double *depthBufferClearEnd = depthBufferClearStart + (frameBufferClearRowCount * g_frameBufferWidth);
 				std::fill(depthBufferClearStart, depthBufferClearEnd, Constants::Infinity);

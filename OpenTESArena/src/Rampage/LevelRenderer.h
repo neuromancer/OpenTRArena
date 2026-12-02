@@ -1,0 +1,45 @@
+#pragma once
+
+#include "Scene.h"
+#include "../Math/BoundingBox.h"
+#include "../Rendering/RenderDrawCall.h"
+#include "../Rendering/RenderFrameSettings.h"
+#include "../Rendering/RenderMeshInstance.h"
+
+class Renderer;
+struct RenderCamera;
+
+namespace Rampage
+{
+    // Translates retail map cells and flat placements into the engine's textured meshes and draw calls.
+    class LevelRenderer
+    {
+      public:
+        LevelRenderer(Renderer &renderer, const Level &level);
+        ~LevelRenderer();
+        void draw(const Level &level, const RenderCamera &camera, double angle);
+
+      private:
+        struct Object
+        {
+            RenderDrawCall call;
+            BoundingBox3D bounds;
+        };
+        Renderer &renderer;
+        std::vector<ScopedObjectTextureRef> textures;
+        std::vector<RenderMaterialID> materials;
+        std::vector<RenderMeshInstance> surfaceMeshes;
+        RenderMeshInstance billboard;
+        std::vector<Object> objects;
+        std::vector<Matrix4d> transforms;
+        std::vector<RenderDrawCall> visible;
+        RenderFrameSettings settings;
+        UniformBufferID transformBuffer = -1;
+        RenderMaterialInstanceID fullBrightness = -1;
+        uint64_t wallRevision = 0;
+        double lastAngle;
+        Double3 lastOrigin;
+
+        void rebuild(const Level &level);
+    };
+} // namespace Rampage

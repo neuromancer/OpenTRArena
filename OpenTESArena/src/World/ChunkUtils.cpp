@@ -2,7 +2,8 @@
 #include <cmath>
 
 #include "ChunkUtils.h"
-#include "../Voxels/VoxelChunk.h"
+#include "Chunk.h"
+#include "../Voxels/VoxelUtils.h"
 
 #include "components/debug/Debug.h"
 

@@ -1,5 +1,15 @@
 #pragma once
 
+#include "../World/Coord.h"
+
+struct RenderLight
+{
+	WorldDouble3 position;
+	double startRadius, endRadius;
+
+	RenderLight();
+};
+
 enum class RenderLightingType
 {
 	PerMesh, // Mesh is uniformly shaded by a single draw call value.

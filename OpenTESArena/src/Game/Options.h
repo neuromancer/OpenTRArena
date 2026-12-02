@@ -207,6 +207,13 @@ void set##section##_##name(const std::string &value) \
 	void loadDefaults();
 	void loadChanges();
 
+	// Use a program's explicit settings as its defaults before reading the user's overrides.
+	void useCurrentSettingsAsDefaults()
+	{
+		this->defaultMaps.swap(this->changedMaps);
+		this->changedMaps.clear();
+	}
+
 	// Saves all key-value pairs that differ from the defaults to the changed options file.
 	void saveChanges();
 };

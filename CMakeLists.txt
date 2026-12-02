@@ -4,6 +4,13 @@ IF (COMMAND cmake_policy)
     cmake_policy(SET CMP0003 NEW) # Relative linker paths for more portability
 ENDIF (COMMAND cmake_policy)
 
+option(BUILD_RAMPAGE "Build The Terminator: Rampage port" ON)
+if(BUILD_RAMPAGE)
+    project(OpenTRArena LANGUAGES CXX)
+    include(cmake/Rampage.cmake)
+    return()
+endif()
+
 PROJECT(OpenTESArena)
 
 include(FetchContent)

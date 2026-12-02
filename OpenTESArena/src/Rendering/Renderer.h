@@ -5,8 +5,6 @@
 #include <memory>
 #include <optional>
 
-#include "Jolt/Jolt.h"
-#include "Jolt/Renderer/DebugRendererSimple.h"
 #include "SDL.h"
 
 #include "RenderMaterialUtils.h"
