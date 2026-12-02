@@ -43,14 +43,17 @@ Both modes play the retail intro music at the main menu and the exploration them
 | Look / run | Mouse in modern mode, Left and Right to turn / hold left Shift |
 | Open a nearby door | E, Space, or left click |
 | Select a weapon | F1–F8 in inventory order, from Beretta to V-Tec PPC |
-| Fire | Ctrl, or left click when not opening a door. Hold for automatic fire |
+| Fire | Tap Ctrl to fire on release, or left click when not opening a door. Hold for automatic fire |
 | Toggle automatic fire on the M-16, AK-47 or PPC | F |
 | Change M-30 grenade or PPC wattage | + / −, or press the equipped weapon’s F7 / F8 key to cycle |
 | View V-Tec schematic / component list | V during play / F1 in the schematic |
 | Toggle the map / target identification | M / T |
 | Release the mouse and open setup | Esc or Tab |
 | Save / load / delete a game | S / L / D in Setup, or L at the main menu to load |
+| Take a screenshot | Cmd+S or Ctrl+S on any screen |
 | Return to the level | Continue, Enter, or Esc |
+
+Screenshots capture the current menu or the game and HUD at the window’s pixel resolution. Files are numbered from `OpenTRArena-00000.bmp`. On macOS they go to the Desktop. Windows and Linux use **OpenTRArena Screenshots** inside your Pictures folder. Linux reads the Pictures location from XDG. If the system supplies no location, the game uses its working directory. The window title shows the saved path.
 
 ## Retail cheats
 

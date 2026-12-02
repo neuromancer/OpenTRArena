@@ -19,6 +19,7 @@
 #include "MenuArt.h"
 #include "Music.h"
 #include "SaveMenu.h"
+#include "Screenshot.h"
 #include "../Assets/VOCFile.h"
 #include "../Audio/AudioManager.h"
 #include "../Game/Options.h"
@@ -805,13 +806,19 @@ namespace
             turnCamera(camera, MathUtils::degToRad(yaw), MathUtils::degToRad(pitch),
                        MathUtils::degToRad(options.getInput_CameraPitchLimit()));
         }
+
+        Surface capture(Game &game)
+        {
+            draw(game);
+            return renderer.getScreenshot();
+        }
     };
 
     struct CheatInput
     {
         std::bitset<SDL_NUM_SCANCODES> held;
         std::optional<std::chrono::steady_clock::time_point> ctrlPressed;
-        bool waiting = false;
+        bool waiting = false, suppressCtrlFire = false;
 
         bool ctrlDown() const { return held[SDL_SCANCODE_LCTRL] || held[SDL_SCANCODE_RCTRL]; }
 
@@ -821,6 +828,11 @@ namespace
             const bool hadCtrl = ctrlDown();
             held.set(code, down);
             const bool ctrl = ctrlDown();
+            if (ctrl && !hadCtrl)
+            {
+                ctrlPressed = std::chrono::steady_clock::now();
+                suppressCtrlFire = false;
+            }
             // Retail 0ba9 polls the physical scan codes. After accepting a chord it waits for Ctrl and O to be up.
             if (waiting)
             {
@@ -829,15 +841,13 @@ namespace
             }
             auto &stats = game.level->actors.stats;
             auto &cheats = stats.cheats;
-            if (!cheats.enabled)
+            if (!cheats.enabled && held[SDL_SCANCODE_R] && held[SDL_SCANCODE_G] && held[SDL_SCANCODE_K] && held[SDL_SCANCODE_O])
             {
-                if (!(held[SDL_SCANCODE_R] && held[SDL_SCANCODE_G] && held[SDL_SCANCODE_K] && held[SDL_SCANCODE_O]))
-                    return false;
                 cheats.enabled = true;
                 waiting = true;
                 return true;
             }
-            if (ctrl)
+            if (ctrl && cheats.enabled)
             {
                 if (held[SDL_SCANCODE_1]) cheats.fullMap = !cheats.fullMap;
                 else if (held[SDL_SCANCODE_2]) cheats.unlimitedAmmo = !cheats.unlimitedAmmo;
@@ -848,27 +858,23 @@ namespace
                     stats.accessThrough = std::max(stats.accessThrough, game.level->number);
                     game.touchingStair = false;
                 }
-                else
-                {
-                    if (!hadCtrl) ctrlPressed = std::chrono::steady_clock::now();
-                    return code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL;
-                }
+                else return code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL;
                 ctrlPressed.reset();
                 waiting = true;
                 return true;
             }
-            if (hadCtrl)
+            if (hadCtrl && !ctrl)
             {
-                if (ctrlPressed) game.fire(); // A tap without a cheat chord.
+                if (ctrlPressed && !suppressCtrlFire) game.fire(); // A tap without a shortcut.
                 ctrlPressed.reset();
                 return true;
             }
-            return false;
+            return code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL;
         }
 
         bool triggerHeld(Game &game)
         {
-            if (game.screen != Screen::Level || !ctrlDown() || waiting) return false;
+            if (game.screen != Screen::Level || !ctrlDown() || waiting || suppressCtrlFire) return false;
             if (ctrlPressed)
             {
                 // Give a Ctrl-first chord two game ticks before treating a sustained press as the fire button.
@@ -894,6 +900,22 @@ namespace
         bool captured = false;
         bool mouseFiring = false;
         CheatInput cheatInput;
+        SDL_Scancode screenshotKey = SDL_SCANCODE_UNKNOWN;
+        std::string screenshotNotice;
+        std::chrono::steady_clock::time_point screenshotNoticeUntil{};
+        const auto takeScreenshot = [&]() {
+            try
+            {
+                screenshotNotice = "Screenshot saved to " + saveScreenshot(display.capture(game));
+                std::cout << screenshotNotice << '\n';
+            }
+            catch (const std::exception &error)
+            {
+                screenshotNotice = std::string("Screenshot failed: ") + error.what();
+                std::cerr << screenshotNotice << '\n';
+            }
+            screenshotNoticeUntil = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        };
         bool enteringText = false;
         SDL_StopTextInput();
         const auto syncMouse = [&]() {
@@ -924,15 +946,27 @@ namespace
                     auto key = e.key.keysym.sym;
                     const bool down = e.type == SDL_KEYDOWN;
                     const auto scan = e.key.keysym.scancode != SDL_SCANCODE_UNKNOWN ? e.key.keysym.scancode : SDL_GetScancodeFromKey(key);
+                    if (focused && down && key == SDLK_s && (e.key.keysym.mod & (KMOD_GUI | KMOD_CTRL)))
+                    {
+                        if (!e.key.repeat && screenshotKey == SDL_SCANCODE_UNKNOWN)
+                        {
+                            screenshotKey = scan;
+                            if (wasPlaying && (e.key.keysym.mod & KMOD_CTRL)) cheatInput.suppressCtrlFire = true;
+                            takeScreenshot();
+                        }
+                        continue;
+                    }
+                    if (!down && scan == screenshotKey) screenshotKey = SDL_SCANCODE_UNKNOWN;
+                    const bool modifier = key == SDLK_LGUI || key == SDLK_RGUI || key == SDLK_LCTRL || key == SDLK_RCTRL;
                     if (wasPlaying && scan == SDL_SCANCODE_EQUALS) key = SDLK_EQUALS;
                     if (wasPlaying && scan == SDL_SCANCODE_MINUS) key = SDLK_MINUS;
                     const bool consumed = wasPlaying && !e.key.repeat && cheatInput.handle(game, scan, down);
-                    if (focused && down && !consumed && (!e.key.repeat || (game.screen == Screen::Slots &&
+                    if (focused && down && !modifier && !consumed && (!e.key.repeat || (game.screen == Screen::Slots &&
                         (key == SDLK_UP || key == SDLK_DOWN || key == SDLK_BACKSPACE)))) game.key(key);
                 }
                 else if (e.type == SDL_TEXTINPUT && enteringText)
                 {
-                    game.saveMenu.text(e.text.text);
+                    if (screenshotKey == SDL_SCANCODE_UNKNOWN || SDL_strcasecmp(e.text.text, "s") != 0) game.saveMenu.text(e.text.text);
                 }
                 else if (e.type == SDL_MOUSEWHEEL && game.screen == Screen::Slots)
                 {
@@ -943,6 +977,7 @@ namespace
                     if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
                     {
                         focused = false;
+                        screenshotKey = SDL_SCANCODE_UNKNOWN;
                     }
                     else if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
                     {
@@ -1011,12 +1046,13 @@ namespace
             else if (game.screen == Screen::Level && focused && !cheatInput.waiting)
             {
                 const uint8_t *keys = SDL_GetKeyboardState(nullptr);
-                game.camera.angle += (keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT]) * 2.4 * dt;
+                const auto held = [&](SDL_Scancode code) { return code != screenshotKey && keys[code]; };
+                game.camera.angle += (held(SDL_SCANCODE_RIGHT) - held(SDL_SCANCODE_LEFT)) * 2.4 * dt;
                 const int forward =
-                    (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP]) - (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]);
-                const int sideways = keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A];
+                    (held(SDL_SCANCODE_W) || held(SDL_SCANCODE_UP)) - (held(SDL_SCANCODE_S) || held(SDL_SCANCODE_DOWN));
+                const int sideways = held(SDL_SCANCODE_D) - held(SDL_SCANCODE_A);
                 const double speed =
-                    dt * (keys[SDL_SCANCODE_LSHIFT] ? 4.0 : 2.3) / std::max(1.0, std::hypot(forward, sideways));
+                    dt * (held(SDL_SCANCODE_LSHIFT) ? 4.0 : 2.3) / std::max(1.0, std::hypot(forward, sideways));
                 const Double2 before(game.camera.x, game.camera.y);
                 game.movePlayer(forward * speed, sideways * speed);
                 const bool walking = before != Double2(game.camera.x, game.camera.y);
@@ -1030,7 +1066,7 @@ namespace
                 syncMouse();
             }
 
-            display.window.setTitle(game.title().c_str());
+            display.window.setTitle((now < screenshotNoticeUntil ? screenshotNotice : game.title()).c_str());
             if (!(SDL_GetWindowFlags(display.window.window) & SDL_WINDOW_MINIMIZED))
             {
                 display.draw(game);
@@ -1039,15 +1075,22 @@ namespace
         }
     }
 
-    std::vector<uint32_t> captureView(Display &display, Game &game)
+    std::vector<uint32_t> captureView(Display &display, Game &game, const fs::path &screenshotDir = {})
     {
-        display.draw(game);
-        const Surface image = display.renderer.getScreenshot();
+        const Surface image = display.capture(game);
         if (!image.get())
         {
             throw std::runtime_error("Could not read the renderer's framebuffer");
         }
         const auto src = image.getPixels();
+        if (!screenshotDir.empty())
+        {
+            const auto filename = saveScreenshot(image, screenshotDir);
+            const Surface saved = Surface::loadBMP(filename.c_str(), image.get()->format->format);
+            if (!saved.get() || saved.getWidth() != src.getWidth() || saved.getHeight() != src.getHeight() ||
+                !std::equal(src.begin(), src.end(), saved.getPixels().begin()))
+                throw std::runtime_error("Saved screenshot differs from the renderer's framebuffer");
+        }
         std::vector<uint32_t> result;
         result.reserve(ScreenWidth * ScreenHeight);
         for (int y = 0; y < ScreenHeight; ++y)
@@ -1721,7 +1764,8 @@ namespace
         Display display(vulkan, true);
         game.freeLook = display.modernInterface;
         game.screen = Screen::MainMenu;
-        const auto menu = captureView(display, game);
+        const auto screenshots = saves / "screenshots";
+        const auto menu = captureView(display, game, screenshots);
         size_t menuMatches = 0;
         for (size_t i = 0; i < menu.size(); ++i)
         {
@@ -1735,7 +1779,7 @@ namespace
 
         const Rect &button = MainButtons[NewGame].bounds;
         game.click({button.x + 1, button.y + 1});
-        auto opening = captureView(display, game);
+        auto opening = captureView(display, game, screenshots);
         // These rows show only the 3D world, even with the retail HUD enabled.
         const auto world = opening.begin() + 50 * ScreenWidth;
         if (std::all_of(world, world + 40 * ScreenWidth, [&](uint32_t color) { return color == *world; }))

@@ -36,6 +36,7 @@ add_executable(rampage
     ${src}/Rampage/SaveGame.cpp
     ${src}/Rampage/SaveMenu.cpp
     ${src}/Rampage/Scene.cpp
+    ${src}/Rampage/Screenshot.cpp
     ${src}/Assets/CFAFile.cpp
     ${src}/Assets/CIFFile.cpp
     ${src}/Assets/DFAFile.cpp
@@ -48,6 +49,9 @@ add_executable(rampage
     ${src}/Audio/AudioManager.cpp)
 target_include_directories(rampage PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" ${SDL2_INCLUDE_DIR})
 target_link_libraries(rampage PRIVATE components ${SDL2_LIBRARY} ADLMIDI)
+if(WIN32)
+    target_link_libraries(rampage PRIVATE shell32)
+endif()
 if(TARGET OpenAL::OpenAL)
     target_link_libraries(rampage PRIVATE OpenAL::OpenAL)
 else()

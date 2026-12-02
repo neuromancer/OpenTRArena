@@ -242,6 +242,10 @@ Surface Sdl2DSoft3DRenderBackend::getScreenshot() const
 	const Int2 windowDims = this->window->getPixelDimensions();
 	Surface screenshot = Surface::createWithFormat(windowDims.x, windowDims.y, RendererUtils::DEFAULT_BPP, RendererUtils::DEFAULT_PIXELFORMAT);
 	SDL_Surface *screenshotSurface = screenshot.get();
+	if (screenshotSurface == nullptr)
+	{
+		return Surface();
+	}
 
 	// The window back buffer is undefined after present. The completed frame is still in nativeTexture.
 	SDL_Texture *previousTarget = SDL_GetRenderTarget(this->renderer);
@@ -255,6 +259,7 @@ Surface Sdl2DSoft3DRenderBackend::getScreenshot() const
 	if (status != 0)
 	{
 		DebugLogErrorFormat("Couldn't apply SDL_RenderReadPixels() to screenshot (%s).", SDL_GetError());
+		return Surface();
 	}
 
 	return screenshot;
