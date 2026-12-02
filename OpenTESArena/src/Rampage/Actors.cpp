@@ -77,7 +77,8 @@ namespace
         {
             return false;
         }
-        if (from.y > to.y)
+        if (from == to) return true;
+        if (from.y >= to.y)
         {
             std::swap(from, to);
         }
@@ -90,23 +91,22 @@ namespace
         const int sx = to.x < from.x ? -1 : 1;
         const Int2 along = dx >= dy ? Int2(sx, 0) : Int2(0, 1);
         const Int2 across = dx >= dy ? Int2(0, 1) : Int2(sx, 0);
+        // 1d67 skips the starting cell for flats and diagonals, in the traversal's sorted order.
+        const int startType = level.walls[from.y * level.width + from.x] >> 12;
+        const bool skipStart = startType == 8 || startType == 0xD;
         int error = -major;
         for (int i = 0; i <= major; ++i)
         {
-            if (level.blocksActor(from.x, from.y))
+            if ((i != 0 || !skipStart) && level.blocksSight(from.x, from.y))
             {
                 return false;
-            }
-            if (i == major)
-            {
-                break;
             }
             error += minor;
             if (error >= 0)
             {
                 error -= major;
                 from = from + across;
-                if (level.blocksActor(from.x, from.y))
+                if (level.blocksSight(from.x, from.y))
                 {
                     return false;
                 }
@@ -133,7 +133,7 @@ namespace
         for (const Int2 p : {next, Int2(next.x, from.y), Int2(from.x, next.y)})
         {
             const Int2 cell = cellOf(p);
-            if (!level.blocksActor(cell.x, cell.y))
+            if (!level.blocksActor(cell.x, cell.y, 0.0, false) && !level.blocksDiagonalMovement(p, true))
             {
                 actor.position = p;
                 break;
@@ -794,8 +794,7 @@ int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, b
     {
         const Actor &actor = instances[i];
         if (!actor.active || actor.animation.currentStateIndex != Live ||
-            distance(actor.position, player) > SightCells * Units ||
-            !clearSight(level, cellOf(player), cellOf(actor.position)))
+            distance(actor.position, player) > SightCells * Units)
         {
             continue;
         }
@@ -812,6 +811,10 @@ int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, b
         {
             continue;
         }
+        // 29ef requires the enemy sight flag as well as a visible sprite in the centre column.
+        const Double2 start(camera.x, camera.y);
+        if (!clearSight(level, cellOf(player), cellOf(actor.position)) ||
+            level.crossesDiagonal(start, start + forward * (depth / Units))) continue;
         const int u = facing.mirrored ? sprite.width - column - 1 : column;
         // Classic targeting checks the center column. Free look also tests the aimed elevation.
         const double eye = (camera.elevation + 0.5) * Units;

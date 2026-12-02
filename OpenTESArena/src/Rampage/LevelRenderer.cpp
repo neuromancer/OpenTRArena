@@ -61,7 +61,7 @@ namespace
             if (!level.contains(x, y)) return;
             const auto type = level.wallType(x, y);
             const int tile = level.wallTexture(x, y);
-            if (tile < 0 || type == ArenaVoxelType::Door || type == ArenaVoxelType::Edge) return;
+            if (tile < 0 || type == ArenaVoxelType::Door || type == ArenaVoxelType::Edge || type == ArenaVoxelType::Diagonal) return;
             if (type == ArenaVoxelType::Raised)
             {
                 const auto box = level.platform(x, y);
@@ -77,7 +77,7 @@ namespace
             for (int x = 0; x < level.width; ++x)
             {
                 const auto type = level.wallType(x, y);
-                if (type == ArenaVoxelType::Wall || type == ArenaVoxelType::Diagonal) continue;
+                if (type == ArenaVoxelType::Wall) continue;
                 const int floor = level.floors[y * level.width + x] >> 8;
                 const double x1 = x + 1, z1 = y + 1;
                 const auto horizontal = [&](int tile, double h) {
@@ -91,7 +91,13 @@ namespace
                 }
                 horizontal(floor, 0);
                 horizontal(level.ceiling, ceiling);
-                if (type == ArenaVoxelType::Edge)
+                if (type == ArenaVoxelType::Diagonal)
+                {
+                    const auto [a, b] = level.diagonalEndpoints(x, y);
+                    const int tile = level.wallTexture(x, y);
+                    if (tile >= 0) side(tile, a.x, a.y, b.x, b.y, 0, ceiling);
+                }
+                else if (type == ArenaVoxelType::Edge)
                 {
                     // DS:9742 gives the endpoints in north, east, south, west order.
                     const uint16_t word = level.walls[y * level.width + x];
@@ -331,10 +337,10 @@ void Rampage::LevelRenderer::buildSurfaces(const Level &level)
         const auto &s = level.sprites[p.sprite];
         const double w = s.width / 128.0, h = s.height / 128.0;
         BoundingBox3D bounds;
-        bounds.init(Double3(p.x + 0.5, h * 0.5, p.y + 0.5), w, h, w);
+        bounds.init(Double3(p.x + 0.5, p.elevation + h * 0.5, p.y + 0.5), w, h, w);
         const int material = materials[level.tiles.size() + p.sprite];
         const auto call = makeCall(billboard, material, fullBrightness, transformBuffer, static_cast<int>(1 + i));
-        objects.push_back({call, bounds, p.y * level.width + p.x});
+        objects.push_back({call, bounds, p.floorLayer ? -1 : p.y * level.width + p.x});
     }
 }
 
@@ -376,7 +382,7 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         {
             const auto &p = level.placements[i];
             const auto &s = level.sprites[p.sprite];
-            transforms[1 + i] = billboardTransform({p.x + 0.5, 0.0, p.y + 0.5}, s, origin, rotation);
+            transforms[1 + i] = billboardTransform({p.x + 0.5, p.elevation, p.y + 0.5}, s, origin, rotation);
         }
         if (!renderer.populateUniformBufferMatrix4s(transformBuffer, transforms))
         {

@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -13,7 +14,10 @@
 #include "../Assets/Compression.h"
 #include "../Assets/DFAFile.h"
 #include "../Assets/IMGFile.h"
+#include "../Math/MathUtils.h"
+#include "../Utilities/Platform.h"
 #include "components/utilities/Bytes.h"
+#include "components/utilities/ObjFile.h"
 #include "components/vfs/manager.hpp"
 
 namespace
@@ -237,6 +241,7 @@ namespace
         std::istringstream lines(text);
         std::string line, section;
         std::vector<std::string> flatNames;
+        std::vector<int> flatOffsets;
         Rampage::Tile scratch{};
         auto &itemFlats = level.itemFlats;
         itemFlats.fill(-1);
@@ -294,17 +299,16 @@ namespace
             else if (section == "@FLATS")
             {
                 flatNames.emplace_back(word.front() == '-' ? word.substr(1) : word);
-                bool solid = false;
+                int flags = 0, yOffset = 0;
                 for (std::string modifier; tokens >> modifier && modifier.front() != '#';)
                 {
                     if (modifier.starts_with("F:") || modifier.starts_with("f:"))
-                    {
-                        int flags = 0;
                         std::istringstream(modifier.substr(2)) >> flags;
-                        solid = (flags & 1) != 0;
-                    }
+                    else if (modifier.starts_with("Y:") || modifier.starts_with("y:"))
+                        std::istringstream(modifier.substr(2)) >> yOffset;
                 }
-                level.solidFlats.push_back(solid);
+                level.solidFlats.push_back((flags & 1) != 0);
+                flatOffsets.push_back(((flags & 0x20) ? level.ceilingUnits : 0) - yOffset);
             }
             else if (section == "@SOUND")
             {
@@ -376,6 +380,13 @@ namespace
                 level.sprites[itemFlats[ammo]] = readSprite(flatNames.at(itemFlats[ammo]));
         }
         const int tileCount = static_cast<int>(level.tiles.size());
+        const auto place = [&](int x, int y, int index, double base, bool floorLayer) {
+            if (index >= static_cast<int>(flatNames.size()))
+                throw std::runtime_error("MIF flat index outside " + level.info);
+            level.placements.push_back({x, y, index, base + flatOffsets[index] / 100.0, floorLayer});
+            auto &sprite = level.sprites[index];
+            if (sprite.pixels.empty()) sprite = readSprite(flatNames[index]);
+        };
         for (int y = 0; y < level.height; ++y)
         {
             for (int x = 0; x < level.width; ++x)
@@ -393,26 +404,22 @@ namespace
                     if (wall < 0) throw std::runtime_error("Missing door texture in " + level.info);
                     level.doors.try_emplace(cell, level, x, y);
                 }
-                if ((level.walls[cell] >> 12) != 8)
+                const int floorFlat = level.floors[cell] & 0xFF;
+                if (floorFlat != 0)
                 {
-                    continue;
+                    // Retail d0d1 decrements the FLOR index only on positive MAP1 words.
+                    if (type == ArenaVoxelType::Raised || type == ArenaVoxelType::Wall)
+                    {
+                        const double top = type == ArenaVoxelType::Raised ? level.platform(x, y).top : level.ceilingUnits / 100.0;
+                        place(x, y, floorFlat - 1, top, true);
+                    }
+                    else place(x, y, floorFlat, 0.0, true);
                 }
-                const size_t index = level.walls[cell] & 0xFF;
-                if (index >= flatNames.size())
-                {
-                    throw std::runtime_error("MIF flat index outside " + level.info);
-                }
+                if ((level.walls[cell] >> 12) != 8) continue;
                 if (const auto enemy = level.enemySpawnAt(cell))
-                {
                     level.actors.spawn(*enemy, x, y);
-                    continue;
-                }
-                level.placements.push_back({x, y, static_cast<int>(index)});
-                auto &sprite = level.sprites[index];
-                if (sprite.pixels.empty())
-                {
-                    sprite = readSprite(flatNames[index]);
-                }
+                else
+                    place(x, y, level.walls[cell] & 0xFF, 0.0, false);
             }
         }
     }
@@ -483,6 +490,68 @@ int Rampage::Level::wallTexture(int x, int y) const
     }
 }
 
+std::array<Double2, 2> Rampage::Level::diagonalEndpoints(int x, int y) const
+{
+    // Both retail orientations (ceb1, d318) use the same textured edges as Arena's meshes.
+    static const auto edges = [] {
+        std::filesystem::path data = std::filesystem::path(Platform::getBasePath()) / "data";
+        if (!std::filesystem::exists(data / "meshes/DiagonalType1.obj")) data = data.parent_path() / "../data";
+        std::array<std::array<Double2, 2>, 2> result;
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto file = data / "meshes" / ("DiagonalType" + std::to_string(i + 1) + ".obj");
+            ObjFile mesh;
+            if (!mesh.init(file.string().c_str()) || mesh.vertices.size() != 4)
+                throw std::runtime_error("Cannot load diagonal wall mesh: " + file.string());
+            const auto &a = mesh.vertices.front(), &b = mesh.vertices.back();
+            result[i] = {Double2(a.positionX, a.positionZ), Double2(b.positionX, b.positionZ)};
+        }
+        return result;
+    }();
+    const auto &edge = edges[(walls[y * width + x] >> 8) & 1];
+    const Double2 origin(x, y);
+    return {origin + edge[0], origin + edge[1]};
+}
+
+bool Rampage::Level::blocksDiagonalMovement(Int2 position, bool enemy) const
+{
+    // f6e3 samples the centre on a 16x16 grid. fb5c stamps the surrounding
+    // cells' masks 11 samples apart for the player, 13 for a moving enemy.
+    const int cellX = position.x >> 7, cellY = position.y >> 7;
+    const int sampleX = (position.x & 127) >> 3, sampleY = (position.y & 127) >> 3;
+    const int stride = enemy ? 13 : 11;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        const int row = sampleY - dy * stride;
+        if (row < 0 || row >= 16) continue;
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            const int col = sampleX - dx * stride;
+            const int x = cellX + dx, y = cellY + dy;
+            if (col < 0 || col >= 16 || !contains(x, y) || wallType(x, y) != ArenaVoxelType::Diagonal) continue;
+            const int center = (walls[y * width + x] & 0x100) ? 15 - row : row;
+            if (std::abs(col - center) <= 3) return true; // DS:a598/a698.
+        }
+    }
+    return false;
+}
+
+bool Rampage::Level::crossesDiagonal(Double2 start, Double2 end) const
+{
+    const int minX = std::max(0, static_cast<int>(std::floor(std::min(start.x, end.x))));
+    const int minY = std::max(0, static_cast<int>(std::floor(std::min(start.y, end.y))));
+    const int maxX = std::min(width - 1, static_cast<int>(std::max(start.x, end.x)));
+    const int maxY = std::min(height - 1, static_cast<int>(std::max(start.y, end.y)));
+    for (int y = minY; y <= maxY; ++y)
+        for (int x = minX; x <= maxX; ++x)
+            if (wallType(x, y) == ArenaVoxelType::Diagonal)
+            {
+                const auto [a, b] = diagonalEndpoints(x, y);
+                if (MathUtils::lineSegmentIntersection(start, end, a, b)) return true;
+            }
+    return false;
+}
+
 Rampage::RaisedPlatform Rampage::Level::platform(int x, int y) const
 {
     const uint16_t word = walls[y * width + x];
@@ -510,6 +579,7 @@ bool Rampage::Level::requiresAccessCard() const
 
 Rampage::Pickup Rampage::Level::pickupAt(int cell) const
 {
+    // Retail 0d64 dispatches pickups only from MAP1, including on cells with a FLOR decoration.
     const uint16_t word = walls[cell];
     if ((word >> 8) != 0x80) return Pickup::None;
     const auto it = std::find(itemFlats.begin(), itemFlats.end(), word & 0xFF);
@@ -534,7 +604,29 @@ bool Rampage::Level::isDoor(int x, int y) const
     return contains(x, y) && wallType(x, y) == ArenaVoxelType::Door;
 }
 
-bool Rampage::Level::blocksActor(int x, int y, double elevation) const
+bool Rampage::Level::blocksSight(int x, int y) const
+{
+    if (!contains(x, y)) return true;
+    const int cell = y * width + x;
+    const int flat = (floors[cell] & 0xFF) - 1;
+    if (flat < 0) return blocksActor(x, y);
+    // Retail 1cde checks the FLOR flat first, even on a diagonal. After the solid flag,
+    // it uses the flat index as the type for the remaining door and box checks.
+    if (solidFlats.at(flat)) return true;
+    const uint16_t word = walls[cell];
+    int type = flat;
+    if (type == 0xB)
+    {
+        type = word >> 8;
+        if ((type & 0xE) == 0) return true;
+    }
+    if (type & 8) return false;
+    if ((word >> 8) == (word & 0xFF)) return true;
+    const auto box = platform(x, y);
+    return box.bottom < 0.48 ? box.top > 0.48 : box.bottom < 0.64;
+}
+
+bool Rampage::Level::blocksActor(int x, int y, double elevation, bool solidDiagonal) const
 {
     if (!contains(x, y))
     {
@@ -560,6 +652,9 @@ bool Rampage::Level::blocksActor(int x, int y, double elevation) const
         break;
     case ArenaVoxelType::TransparentWall:
         if (!(word & 0x100)) return true;
+        break;
+    case ArenaVoxelType::Diagonal:
+        if (solidDiagonal) return true;
         break;
     case ArenaVoxelType::None: break;
     default: return true;

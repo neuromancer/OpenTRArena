@@ -20,12 +20,14 @@ int Rampage::moveCamera(const Level &level, Camera &camera, double forward, doub
     const int aheadY = static_cast<int>(camera.y) + (facingX ? 0 : (dy > 0 ? 1 : -1));
     int stairs = 0;
     const auto canStand = [&](double x, double y) {
+        const Int2 position(static_cast<int>(x * ActorSystem::Units), static_cast<int>(y * ActorSystem::Units));
+        if (level.blocksDiagonalMovement(position, false)) return false;
         for (double cy : {y - radius, y + radius})
         {
             for (double cx : {x - radius, x + radius})
             {
                 const int mx = static_cast<int>(std::floor(cx)), my = static_cast<int>(std::floor(cy));
-                if (level.blocksActor(mx, my, camera.elevation))
+                if (level.blocksActor(mx, my, camera.elevation, false))
                 {
                     if (forward > 0 && mx == aheadX && my == aheadY) stairs = level.stairDirection(mx, my);
                     return false;
@@ -36,13 +38,16 @@ int Rampage::moveCamera(const Level &level, Camera &camera, double forward, doub
     };
     const double x = camera.x + forward * dx - sideways * dy;
     const double y = camera.y + forward * dy + sideways * dx;
-    if (canStand(x, camera.y))
+    // Retail f4c4 tries the combined displacement first so the player can slide along a diagonal.
+    if (x != camera.x && y != camera.y && canStand(x, y))
     {
         camera.x = x;
-    }
-    if (stairs == 0 && canStand(camera.x, y))
-    {
         camera.y = y;
+    }
+    else
+    {
+        if (canStand(x, camera.y)) camera.x = x;
+        if (stairs == 0 && canStand(camera.x, y)) camera.y = y;
     }
     const int cellX = static_cast<int>(camera.x), cellY = static_cast<int>(camera.y);
     if (level.wallType(cellX, cellY) == ArenaVoxelType::Raised)
@@ -69,6 +74,7 @@ std::optional<int> Rampage::Level::openDoorAt(int x, int y)
 
 std::optional<int> Rampage::openDoor(Level &level, const Camera &camera)
 {
+    const Double2 start(camera.x, camera.y);
     const Double2 forward(std::cos(camera.angle), std::sin(camera.angle));
     for (int step = 1; step <= 15; ++step)
     {
@@ -81,9 +87,10 @@ std::optional<int> Rampage::openDoor(Level &level, const Camera &camera)
         }
         if (level.isDoor(x, y))
         {
+            if (level.crossesDiagonal(start, start + forward * d)) break;
             if (const auto slot = level.openDoorAt(x, y)) return slot;
         }
-        else if (level.wallTexture(x, y) >= 0 && level.blocksActor(x, y, camera.elevation))
+        else if (level.wallTexture(x, y) >= 0 && level.blocksActor(x, y, camera.elevation, false))
         {
             break;
         }

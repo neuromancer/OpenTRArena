@@ -1247,6 +1247,18 @@ namespace
 
     void checkLevelInteractions(Game &game, Display &display)
     {
+        // The two ground-floor corners have opposite diagonals and an open approach from the north.
+        for (const int x : {46, 52})
+        {
+            Camera probe{x + (x == 46 ? 0.82 : 0.18), 7.8, std::numbers::pi / 2};
+            for (int step = 0; step < 24; ++step) moveCamera(*game.level, probe, 0.05, 0.0);
+            if (probe.y < 8.55 || probe.y >= 8.625)
+                throw std::runtime_error("Incorrect diagonal collision on the ground floor");
+            const Double2 start(probe.x, 7.8);
+            if (!game.level->blocksSight(x, 8) || game.level->crossesDiagonal(start, {probe.x, 8.5}) ||
+                !game.level->crossesDiagonal(start, {probe.x, 8.95}))
+                throw std::runtime_error("Incorrect diagonal shot obstruction on the ground floor");
+        }
         const auto approach = [&](int x, int y, double angle) {
             game.camera = {x + 0.5 - 0.7 * std::cos(angle), y + 0.5 - 0.7 * std::sin(angle), angle};
             game.movePlayer(0, 0);
@@ -1869,10 +1881,25 @@ namespace
             throw std::runtime_error("Could not descend to floor " + std::to_string(next));
         };
         constexpr int firstFloors[] = {1, 1, 8, 3, 16, 24, 32};
+        int floorObjects = 0;
         for (int floor = 1; floor <= 32; ++floor)
         {
             auto &level = *game.level;
             auto &stats = level.actors.stats;
+            floorObjects += static_cast<int>(std::count_if(level.placements.begin(), level.placements.end(),
+                [](const Placement &p) { return p.floorLayer; }));
+            if (floor == 5 || floor == 9)
+            {
+                // A coffee maker on a counter, and a medical pack drawn on a diagonal wall.
+                const Int2 cell = floor == 5 ? Int2(69, 46) : Int2(58, 53);
+                const auto prop = std::find_if(level.placements.begin(), level.placements.end(), [&](const Placement &p) {
+                    return p.floorLayer && p.x == cell.x && p.y == cell.y;
+                });
+                if (prop == level.placements.end() || prop->elevation != (floor == 5 ? 0.38 : 0.0) ||
+                    (floor == 9 && (level.blocksSight(cell.x, cell.y) || prop->sprite != level.itemFlats[static_cast<int>(Pickup::MedPack)] ||
+                                    level.pickupAt(cell.y * level.width + cell.x) != Pickup::None)))
+                    throw std::runtime_error("Incorrect floor-layer object on floor " + std::to_string(floor));
+            }
             if (!stats.vtecParts.all())
             {
                 const bool present = (floor >= 2 && floor <= 8) || (floor >= 13 && floor <= 15);
@@ -1910,6 +1937,7 @@ namespace
             }
             if (floor < 32) descend();
         }
+        if (floorObjects != 164) throw std::runtime_error("Incorrect retail floor-layer placement count");
         const auto file = saves / "victory-checkpoint";
         saveGame(saves, file, "Meta-Node destroyed", game);
         static_cast<GameSession &>(game) = loadGame(file);

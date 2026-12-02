@@ -12,10 +12,11 @@ test ! -e "$out/$archive"
 tmp=$(mktemp -d "$out/.package.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 stage="$tmp/contents"
-mkdir -p "$stage/data/shaders" "$stage/licenses/libADLMIDI"
+mkdir -p "$stage/data/shaders" "$stage/data/meshes" "$stage/licenses/libADLMIDI"
 cp LICENSE.txt "$stage"
 cp packaging/README.txt "$stage"
 cp "$build"/data/shaders/*.spv "$stage/data/shaders/"
+cp "$build"/data/meshes/DiagonalType{1,2}.obj "$stage/data/meshes/"
 test -s "$stage/data/shaders/Basic.spv"
 
 adlmidi="$build/_deps/adlmidi-src"

@@ -26,6 +26,8 @@ namespace Rampage
     struct Placement
     {
         int x, y, sprite;
+        double elevation;
+        bool floorLayer;
     };
 
     struct Level;
@@ -69,6 +71,9 @@ namespace Rampage
         bool contains(int x, int y) const;
         ArenaVoxelType wallType(int x, int y) const;
         int wallTexture(int x, int y) const;
+        std::array<Double2, 2> diagonalEndpoints(int x, int y) const;
+        bool blocksDiagonalMovement(Int2 position, bool enemy) const;
+        bool crossesDiagonal(Double2 start, Double2 end) const;
         RaisedPlatform platform(int x, int y) const;
         int stairDirection(int x, int y) const;
         bool requiresAccessCard() const;
@@ -76,7 +81,8 @@ namespace Rampage
         std::optional<ActorType> enemySpawnAt(int cell) const;
         bool isDoor(int x, int y) const;
         std::optional<int> openDoorAt(int x, int y);
-        bool blocksActor(int x, int y, double elevation = 0.0) const;
+        bool blocksSight(int x, int y) const;
+        bool blocksActor(int x, int y, double elevation = 0.0, bool solidDiagonal = true) const;
         void update(const Camera &player, double dt, EncounterEvents &events, bool freeLook = false, bool triggerHeld = false);
     };
 
