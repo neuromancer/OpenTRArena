@@ -6,6 +6,8 @@ The ground level has 49 Skimmers and 51 Seekers at their retail map locations. S
 
 The gameplay HUD shows the floor name, score, and ammunition at the upper left. The green **H** and blue **A** bars show health and armor. The lower-right map displays your position and heading. Aim at an enemy to see its identification, portrait, and remaining health.
 
+The first door straight ahead of the spawn swings inward. The ground level also has sliding doors. After you open a door, it stays open within two map cells and closes automatically when you move away.
+
 ## Build and play
 
 Use CMake 3.21 or newer, C and C++20 compilers, and development files for SDL2 and OpenAL. For modern mode, install Vulkan headers and the loader before configuring. On macOS, Homebrew provides the dependencies with `brew install sdl2 openal-soft vulkan-loader molten-vk`. [MoltenVK](https://github.com/KhronosGroup/MoltenVK)
@@ -42,6 +44,6 @@ Both modes play the retail intro music at the main menu and the exploration them
 ./build/rampage --modern --check /path/to/retail-game
 ```
 
-The first command checks the menu, opening HUD, enemy placements, and target identification as a Seeker approaches a stationary player. It uses SDL’s headless driver and also renders samples from each of the 14 retail FM cues and decodes all 77 sound effects without opening an audio device. The second command repeats the encounter on Vulkan, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
+The first command checks the menu, opening HUD, enemy placements, target identification, and passage through swinging and sliding doors. It uses SDL’s headless driver and also renders samples from each of the 14 retail FM cues and decodes all 77 sound effects without opening an audio device. The second command repeats the gameplay checks on Vulkan, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
 
 The fork's build rules live in `cmake/Rampage.cmake`, and its game-specific code lives in `OpenTESArena/src/Rampage`. The top-level build selects Rampage by default.

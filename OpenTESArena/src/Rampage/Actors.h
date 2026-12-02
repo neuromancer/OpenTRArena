@@ -70,8 +70,9 @@ namespace Rampage
         void spawn(ActorType type, int x, int y);
         ActorView view(const Actor &actor, Int2 player) const;
         int totalArmor() const;
+        bool occupiesCell(Int2 cell) const;
         int aimedActor(const Level &level, const Camera &camera, bool freeLook) const;
-        void update(const Level &level, const Camera &player, double dt, EncounterEvents &events);
+        void step(const Level &level, const Camera &camera, EncounterEvents &events);
         void fire(const Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
 
       private:
@@ -81,10 +82,8 @@ namespace Rampage
         std::vector<Int2> waypoints;
         Int2 waypointOrigin{-1, -1};
         uint64_t waypointWallRevision = 0;
-        double elapsed = 0.0;
         bool inCombat = false;
 
-        void step(const Level &level, Int2 player, EncounterEvents &events);
         void moveEnemy(const Level &level, Actor &actor, Int2 player, int distance, EncounterEvents &events);
         std::optional<Int2> chooseWaypoint(const Level &level, const Actor &actor, Int2 player, bool evade);
         void hitPlayer(int power);

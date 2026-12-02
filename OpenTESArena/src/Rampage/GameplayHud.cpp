@@ -161,7 +161,10 @@ void Rampage::GameplayHud::drawMap(Span2D<uint32_t> pixels, const Level &level, 
             const int tile = level.wallTexture(x, y);
             if (level.isDoor(x, y))
             {
-                color = pal[0x40];
+                if (level.doors.at(y * level.width + x).stateType == VoxelDoorAnimationStateType::Closed)
+                {
+                    color = pal[0x40];
+                }
             }
             else if (tile >= 0)
             {

@@ -1,7 +1,9 @@
 #include "LevelRenderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 
@@ -10,6 +12,8 @@
 #include "../Rendering/Renderer.h"
 #include "../Rendering/RendererUtils.h"
 #include "../UI/UiDrawCommand.h"
+#include "../Voxels/VoxelDoorVisibilityInstance.h"
+#include "../Voxels/VoxelUtils.h"
 #include "../World/MeshUtils.h"
 
 namespace
@@ -52,7 +56,7 @@ namespace
             if (level.contains(x, y))
             {
                 const int tile = level.wallTexture(x, y);
-                if (tile >= 0)
+                if (tile >= 0 && !level.isDoor(x, y))
                 {
                     faces[tile].push_back(
                         {Double3(lx, 1, lz), Double3(rx, 1, rz), Double3(rx, 0, rz), Double3(lx, 0, lz)});
@@ -63,7 +67,7 @@ namespace
         {
             for (int x = 0; x < level.width; ++x)
             {
-                if (level.wallTexture(x, y) >= 0)
+                if (level.wallTexture(x, y) >= 0 && !level.isDoor(x, y))
                 {
                     continue;
                 }
@@ -95,6 +99,37 @@ namespace
         return call;
     }
 
+    void uploadDoorFrame(Renderer &renderer, RenderMeshInstance &mesh, ArenaDoorType type, int frame)
+    {
+        // Retail d3c0 swings about the left edge. Keep the fully swung leaf just clear of the jamb.
+        const double angle = type == ArenaDoorType::Swinging && frame > 0 ?
+            std::min((frame + 1) * std::numbers::pi / 16.0, std::numbers::pi / 2.0 - 0.005) : 0.0;
+        const double dx = std::cos(angle), dz = std::sin(angle);
+        std::vector<double> positions, normals, uvs;
+        std::vector<int32_t> indices;
+        const auto panel = [&](double left, double right, double bottom, double u0, double u1) {
+            const int first = static_cast<int>(positions.size()) / 3;
+            positions.insert(positions.end(), {left * dx, 1, left * dz, right * dx, 1, right * dz,
+                                               right * dx, bottom, right * dz, left * dx, bottom, left * dz});
+            for (int i = 0; i < 4; ++i) normals.insert(normals.end(), {dz, 0, -dx});
+            uvs.insert(uvs.end(), {u0, bottom, u1, bottom, u1, 1, u0, 1});
+            for (int i : MeshUtils::DefaultQuadVertexIndices) indices.push_back(first + i);
+        };
+        // bb6f scrolls eight texels per frame, or four per leaf for a splitting door.
+        const double shift = frame / 8.0;
+        if (type == ArenaDoorType::Splitting)
+        {
+            panel(0, 0.5 - shift / 2, 0, shift / 2, 0.5);
+            panel(0.5 + shift / 2, 1, 0, 0.5, 1 - shift / 2);
+        }
+        else
+        {
+            const double u = type == ArenaDoorType::Sliding ? shift : 0.0;
+            panel(0, 1 - u, type == ArenaDoorType::Raising ? shift : 0.0, u, 1);
+        }
+        uploadMesh(renderer, mesh, positions, normals, uvs, indices);
+    }
+
     Matrix4d billboardTransform(Double3 feet, const Sprite &sprite, const Double3 &origin, const Matrix4d &rotation)
     {
         const auto position = Matrix4d::translation(feet.x - origin.x, feet.y - origin.y, feet.z - origin.z);
@@ -110,17 +145,20 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
         textures.emplace_back(id, renderer);
         return id;
     };
+    const auto makeMaterial = [&](int id, bool flat, bool cutout) {
+        RenderMaterialKey key;
+        key.init(flat ? VertexShaderType::Entity : VertexShaderType::Basic,
+                 cutout ? FragmentShaderType::AlphaTested : FragmentShaderType::Opaque, {&id, 1},
+                 RenderLightingType::PerMesh, flat, true, true);
+        return checked(renderer.createMaterial(key));
+    };
     const auto material = [&](int w, int h, Span<const uint8_t> pixels, bool flat) {
         const int id = texture(w, h, 1);
         if (!renderer.populateObjectTexture8Bit(id, pixels))
         {
             throw std::runtime_error("Could not upload a retail texture");
         }
-        RenderMaterialKey key;
-        key.init(flat ? VertexShaderType::Entity : VertexShaderType::Basic,
-                 flat ? FragmentShaderType::AlphaTested : FragmentShaderType::Opaque, {&id, 1},
-                 RenderLightingType::PerMesh, flat, true, true);
-        return checked(renderer.createMaterial(key));
+        return makeMaterial(id, flat, flat);
     };
     for (const Tile &tile : level.tiles)
     {
@@ -129,6 +167,20 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
     for (const Sprite &sprite : level.sprites)
     {
         materials.push_back(sprite.pixels.empty() ? -1 : material(sprite.width, sprite.height, sprite.pixels, true));
+    }
+    for (const auto &[cell, door] : level.doors)
+    {
+        const int tile = level.wallTexture(door.x, door.z);
+        if (!doorMaterials.contains(tile))
+        {
+            materials.push_back(makeMaterial(textures[tile].get(), false, true));
+            doorMaterials.emplace(tile, materials.back());
+        }
+        auto &frames = doorMeshes[static_cast<int>(door.type)];
+        if (frames.front().positionBufferID < 0)
+        {
+            for (int i = 0; i <= Door::LastFrame; ++i) uploadDoorFrame(renderer, frames[i], door.type, i);
+        }
     }
 
     // A fully lit identity row preserves the retail palette until Rampage's light tables are decoded.
@@ -159,10 +211,13 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
     constexpr double normals[12] = {};
     constexpr double uvs[] = {0, 0, 0, 1, 1, 1, 1, 0};
     uploadMesh(renderer, billboard, corners, normals, uvs, MeshUtils::DefaultQuadVertexIndices);
+    movingTransforms.resize(level.actors.instances.size() + level.doors.size() * VoxelDoorVisibilityInstance::MAX_FACE_COUNT);
+    if (!movingTransforms.empty())
+    {
+        movingTransformBuffer = checked(renderer.createUniformBufferMatrix4s(static_cast<int>(movingTransforms.size())));
+    }
     if (!level.actors.instances.empty())
     {
-        actorTransforms.resize(level.actors.instances.size());
-        actorTransformBuffer = checked(renderer.createUniformBufferMatrix4s(static_cast<int>(actorTransforms.size())));
         constexpr double mirrored[] = {1, 0, 1, 1, 0, 1, 0, 0};
         mirroredTexCoords = checked(renderer.createVertexAttributeBuffer(4, 2));
         if (!renderer.populateVertexAttributeBuffer(mirroredTexCoords, mirrored))
@@ -170,7 +225,7 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
             throw std::runtime_error("Could not upload mirrored actor texture coordinates");
         }
     }
-    rebuild(level);
+    buildSurfaces(level);
 }
 
 Rampage::LevelRenderer::~LevelRenderer()
@@ -180,8 +235,12 @@ Rampage::LevelRenderer::~LevelRenderer()
         mesh.freeBuffers(renderer);
     }
     billboard.freeBuffers(renderer);
+    for (auto &frames : doorMeshes)
+    {
+        for (auto &mesh : frames) mesh.freeBuffers(renderer);
+    }
     if (mirroredTexCoords >= 0) renderer.freeVertexAttributeBuffer(mirroredTexCoords);
-    if (actorTransformBuffer >= 0) renderer.freeUniformBuffer(actorTransformBuffer);
+    if (movingTransformBuffer >= 0) renderer.freeUniformBuffer(movingTransformBuffer);
     for (int material : materials)
     {
         if (material >= 0)
@@ -194,14 +253,8 @@ Rampage::LevelRenderer::~LevelRenderer()
     renderer.freeUniformBuffer(settings.visibleLightsBufferID);
 }
 
-void Rampage::LevelRenderer::rebuild(const Level &level)
+void Rampage::LevelRenderer::buildSurfaces(const Level &level)
 {
-    for (auto &mesh : surfaceMeshes)
-    {
-        mesh.freeBuffers(renderer);
-    }
-    surfaceMeshes.clear();
-    objects.clear();
     const auto surfaces = makeSurfaces(level);
     for (size_t tile = 0; tile < surfaces.size(); ++tile)
     {
@@ -246,15 +299,43 @@ void Rampage::LevelRenderer::rebuild(const Level &level)
         objects.push_back(
             {makeCall(billboard, material, fullBrightness, transformBuffer, static_cast<int>(1 + i)), bounds});
     }
-    wallRevision = level.wallRevision;
+}
+
+int Rampage::LevelRenderer::drawDoors(const Level &level, const RenderCamera &camera)
+{
+    int drawn = 0;
+    const auto exposed = [&](int x, int z) {
+        return level.contains(x, z) && (level.wallTexture(x, z) < 0 || level.isDoor(x, z));
+    };
+    for (const auto &[cell, door] : level.doors)
+    {
+        const int x = door.x, z = door.z;
+        const Double3 center(x + 0.5, 0.0, z + 0.5);
+        BoundingBox3D bounds;
+        bounds.init(center + Double3(0, 0.5, 0), 1.0, 1.0, 1.0);
+        bool inside, outside;
+        RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
+        if (outside) continue;
+
+        VoxelDoorVisibilityInstance faces;
+        faces.update(camera.worldPoint.x < x + 1, camera.worldPoint.z < z + 1,
+                     exposed(x - 1, z), exposed(x, z - 1), exposed(x + 1, z), exposed(x, z + 1));
+        const auto &mesh = doorMeshes[static_cast<int>(door.type)][door.frame()];
+        const auto material = doorMaterials.at(level.wallTexture(x, z));
+        for (int i = 0; i < faces.visibleFaceCount; ++i)
+        {
+            const Double3 normal = VoxelUtils::getNormal(faces.visibleFaces[i]);
+            const Double3 along = normal.cross(Double3::UnitY);
+            const Double3 hinge = center + (normal - along) * 0.5 - camera.floatingOriginPoint;
+            movingTransforms[drawn] = Matrix4d(Double4(along, 0), Double4::UnitY, Double4(-normal, 0), Double4(hinge, 1));
+            visible.push_back(makeCall(mesh, material, fullBrightness, movingTransformBuffer, drawn++));
+        }
+    }
+    return drawn;
 }
 
 void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera, double angle, const UiDrawCommandList &ui)
 {
-    if (wallRevision != level.wallRevision)
-    {
-        rebuild(level);
-    }
     const Double3 origin = camera.floatingOriginPoint;
     const Matrix4d rotation = Matrix4d::yRotation(angle);
     if (angle != lastAngle || origin != lastOrigin)
@@ -285,7 +366,7 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     }
     const Int2 viewer(static_cast<int>(camera.worldPoint.x * ActorSystem::Units),
                       static_cast<int>(camera.worldPoint.z * ActorSystem::Units));
-    int drawn = 0;
+    int drawn = drawDoors(level, camera);
     for (const Actor &actor : level.actors.instances)
     {
         if (!actor.active) continue;
@@ -298,14 +379,14 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         bool inside, outside;
         RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
         if (outside) continue;
-        actorTransforms[drawn] = billboardTransform(feet, sprite, origin, rotation);
-        auto call = makeCall(billboard, materials[level.tiles.size() + view.sprite], fullBrightness, actorTransformBuffer, drawn++);
+        movingTransforms[drawn] = billboardTransform(feet, sprite, origin, rotation);
+        auto call = makeCall(billboard, materials[level.tiles.size() + view.sprite], fullBrightness, movingTransformBuffer, drawn++);
         if (view.mirrored) call.texCoordBufferID = mirroredTexCoords;
         visible.push_back(call);
     }
-    if (drawn > 0 && !renderer.populateUniformBufferMatrix4s(actorTransformBuffer, actorTransforms))
+    if (drawn > 0 && !renderer.populateUniformBufferMatrix4s(movingTransformBuffer, movingTransforms))
     {
-        throw std::runtime_error("Could not position Rampage actors");
+        throw std::runtime_error("Could not position Rampage doors and actors");
     }
     RenderDrawCommandList commands;
     commands.addDrawCalls(visible);

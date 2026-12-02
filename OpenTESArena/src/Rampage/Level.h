@@ -7,7 +7,9 @@
 #include <vector>
 
 #include "Actors.h"
+#include "../Assets/ArenaTypes.h"
 #include "../Utilities/Palette.h"
+#include "../Voxels/VoxelDoorAnimationInstance.h"
 
 namespace Rampage
 {
@@ -25,6 +27,14 @@ namespace Rampage
         int x, y, sprite;
     };
 
+    struct Door : VoxelDoorAnimationInstance
+    {
+        static constexpr int LastFrame = 7;
+        ArenaDoorType type;
+        Door(int x, int z, uint16_t mapWord);
+        int frame() const;
+    };
+
     struct Level
     {
         std::string name, info;
@@ -34,7 +44,7 @@ namespace Rampage
         std::vector<uint16_t> floors, walls;
         uint64_t wallRevision = 0;
         std::vector<Tile> tiles;
-        std::unordered_map<int, int> doorTypes; // Wall texture index to retail door type.
+        std::unordered_map<int, Door> doors; // Indexed by MAP1 cell.
         std::array<std::string, 256> sounds;
         std::vector<Sprite> sprites;
         std::vector<Placement> placements;
@@ -46,6 +56,10 @@ namespace Rampage
         int wallTexture(int x, int y) const;
         bool isDoor(int x, int y) const;
         bool blocksActor(int x, int y) const;
+        void update(const Camera &player, double dt, EncounterEvents &events);
+
+      private:
+        double elapsed = 0.0;
     };
 
     Level loadOpeningLevel();

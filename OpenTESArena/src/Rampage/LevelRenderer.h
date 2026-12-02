@@ -30,20 +30,22 @@ namespace Rampage
         std::vector<ScopedObjectTextureRef> textures;
         std::vector<RenderMaterialID> materials;
         std::vector<RenderMeshInstance> surfaceMeshes;
+        std::array<std::array<RenderMeshInstance, Door::LastFrame + 1>, 4> doorMeshes;
+        std::unordered_map<int, RenderMaterialID> doorMaterials;
         RenderMeshInstance billboard;
         std::vector<Object> objects;
         std::vector<Matrix4d> transforms;
         std::vector<RenderDrawCall> visible;
         RenderFrameSettings settings;
         UniformBufferID transformBuffer = -1;
-        UniformBufferID actorTransformBuffer = -1;
+        UniformBufferID movingTransformBuffer = -1;
         VertexAttributeBufferID mirroredTexCoords = -1;
-        std::vector<Matrix4d> actorTransforms;
+        std::vector<Matrix4d> movingTransforms;
         RenderMaterialInstanceID fullBrightness = -1;
-        uint64_t wallRevision = 0;
         double lastAngle;
         Double3 lastOrigin;
 
-        void rebuild(const Level &level);
+        void buildSurfaces(const Level &level);
+        int drawDoors(const Level &level, const RenderCamera &camera);
     };
 } // namespace Rampage

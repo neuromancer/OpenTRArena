@@ -170,7 +170,7 @@ namespace
             message.clear();
             audio.playMusic(explorationMusic(level->number), true);
             // Prime enemy visibility while keeping the first weapon frame on screen.
-            updateActors(ActorSystem::Tick);
+            updateLevel(ActorSystem::Tick);
             level->actors.weaponAnimation.resetTime();
         }
 
@@ -238,12 +238,12 @@ namespace
             }
         }
 
-        void updateActors(double dt, bool walking = false)
+        void updateLevel(double dt, bool walking = false)
         {
             if (screen != Screen::Level) return;
             EncounterEvents events;
             const uint64_t before = level->actors.ticks;
-            level->actors.update(*level, camera, dt, events);
+            level->update(camera, dt, events);
             hud.walking = walking;
             if (walking)
             {
@@ -273,13 +273,12 @@ namespace
 
         bool useDoor()
         {
-            const auto revision = level->wallRevision;
-            const std::string effect = openDoor(*level, camera);
-            if (!effect.empty())
+            if (const auto slot = openDoor(*level, camera))
             {
-                audio.playSoundOneShot(effect);
+                audio.playSoundOneShot(level->sounds[*slot]);
+                return true;
             }
-            return revision != level->wallRevision;
+            return false;
         }
 
         void click(int x, int y)
@@ -686,7 +685,7 @@ namespace
                 const Double2 before(game.camera.x, game.camera.y);
                 moveCamera(*game.level, game.camera, forward * speed, sideways * speed);
                 const bool walking = before != Double2(game.camera.x, game.camera.y);
-                game.updateActors(std::min(elapsed, 0.25), walking);
+                game.updateLevel(std::min(elapsed, 0.25), walking);
                 syncMouse();
             }
 
@@ -719,6 +718,51 @@ namespace
             }
         }
         return result;
+    }
+
+    void checkDoor(Game &game, Display &display, Int2 cell, ArenaDoorType type)
+    {
+        Level &level = *game.level;
+        const Door &door = level.doors.at(cell.y * level.width + cell.x);
+        const Camera approach{cell.x - 0.85, cell.y + 0.5, 0.0};
+        const auto step = [&](int ticks) {
+            for (int i = 0; i < ticks; ++i) game.updateLevel(ActorSystem::Tick);
+        };
+        const auto doorway = [&]() {
+            const auto view = captureView(display, game);
+            return std::vector<uint32_t>(view.begin() + 55 * ScreenWidth, view.begin() + 90 * ScreenWidth);
+        };
+        game.camera = approach;
+        const auto closed = doorway();
+        if (door.type != type || !level.blocksActor(cell.x, cell.y) || !game.useDoor() || game.useDoor())
+        {
+            throw std::runtime_error("Could not activate a closed Ground Level door exactly once");
+        }
+        step(2);
+        const auto moving = doorway();
+        step(Door::LastFrame);
+        const auto open = doorway();
+        moveCamera(level, game.camera, 1.35, 0.0);
+        if (closed == moving || moving == open || closed == open ||
+            game.camera.x <= cell.x || door.frame() != Door::LastFrame)
+        {
+            throw std::runtime_error("Ground Level door did not animate and allow passage");
+        }
+        game.camera.x = cell.x - 2.5;
+        step(3);
+        const int closing = door.frame();
+        game.camera = approach;
+        step(1);
+        if (closing <= 0 || closing >= Door::LastFrame || door.frame() <= closing)
+        {
+            throw std::runtime_error("Ground Level door did not reopen when approached during closing");
+        }
+        game.camera.x = cell.x - 2.5;
+        step(2 * Door::LastFrame);
+        if (door.frame() != 0 || !level.blocksActor(cell.x, cell.y))
+        {
+            throw std::runtime_error("Ground Level door did not close and restore collision");
+        }
     }
 
     std::vector<uint32_t> checkOpening(Game &game, bool vulkan)
@@ -781,7 +825,7 @@ namespace
         }
         game.camera = {19.5, 36.5, std::numbers::pi, -0.17};
         const Int2 spawn = seeker->position;
-        game.updateActors(ActorSystem::Tick);
+        game.updateLevel(ActorSystem::Tick);
         const auto approaching = captureView(display, game);
         if (game.hud.target != seeker - actors.begin() || approaching[160 * ScreenWidth + 254] != palette[4].toRGBA())
         {
@@ -790,12 +834,14 @@ namespace
         seeker->active = false;
         const auto room = captureView(display, game);
         seeker->active = true;
-        game.updateActors(ActorSystem::Tick);
+        game.updateLevel(ActorSystem::Tick);
         if (!seeker->seesPlayer || seeker->position == spawn || room == approaching ||
             approaching == captureView(display, game))
         {
             throw std::runtime_error("The Seeker did not appear and pursue a stationary player");
         }
+        checkDoor(game, display, {19, 28}, ArenaDoorType::Swinging);
+        checkDoor(game, display, {14, 34}, ArenaDoorType::Sliding);
         return opening;
     }
 
@@ -822,7 +868,7 @@ namespace
                 throw std::runtime_error("Vulkan opening differs from the software renderer (" +
                                          std::to_string(percent) + "% match)");
             }
-            std::cout << "Vulkan menu, opening and mouselook verified (" << percent << "% reference pixels match)\n";
+            std::cout << "Vulkan menu, opening, doors and mouselook verified (" << percent << "% reference pixels match)\n";
         }
     }
 

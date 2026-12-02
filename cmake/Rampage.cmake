@@ -52,6 +52,7 @@ endif()
 # The same renderer, camera, window and draw commands used by the original engine.
 set(render_sources
     Entities/EntityAnimationDefinition Entities/EntityAnimationInstance
+    Voxels/VoxelDoorAnimationInstance Voxels/VoxelDoorVisibilityInstance
     Player/WeaponAnimation Player/WeaponAnimationUtils Assets/FontFile UI/FontDefinition UI/TextRenderUtils
     Rendering/Renderer Rendering/RendererUtils Rendering/Window Rendering/RenderBackend
     Rendering/RenderBuffer Rendering/RenderCamera Rendering/RenderDrawCall Rendering/RenderDrawCommand

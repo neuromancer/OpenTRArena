@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <span>
 #include <sstream>
@@ -254,14 +255,6 @@ namespace
                 {
                     level.ceiling = static_cast<int>(level.tiles.size());
                 }
-                else if (word == "*DOOR" && section == "@WALLS")
-                {
-                    int type;
-                    if (tokens >> type && type >= 0 && type < 4)
-                    {
-                        level.doorTypes.emplace(static_cast<int>(level.tiles.size()), type);
-                    }
-                }
                 else if (word == "*LEVELUP" || word == "*LEVELDOWN")
                 {
                     int &stairs = word == "*LEVELUP" ? level.stairsUp : level.stairsDown;
@@ -352,6 +345,11 @@ namespace
                 {
                     throw std::runtime_error("MIF surface index outside " + level.info);
                 }
+                if (level.isDoor(x, y))
+                {
+                    if (wall < 0) throw std::runtime_error("Missing door texture in " + level.info);
+                    level.doors.try_emplace(cell, x, y, level.walls[cell]);
+                }
                 if ((level.walls[cell] >> 12) != 8)
                 {
                     continue;
@@ -379,6 +377,25 @@ namespace
     }
 } // namespace
 
+Rampage::Door::Door(int x, int z, uint16_t mapWord)
+{
+    // G.EXE cddc reads motion from bits 6..7, closing from bit 8 and the frame from bits 9..11.
+    type = static_cast<ArenaDoorType>((mapWord >> 6) & 3);
+    const int frame = (mapWord >> 9) & LastFrame;
+    using State = VoxelDoorAnimationStateType;
+    State state = State::Closed;
+    if (frame > 0)
+    {
+        state = (mapWord & 0x100) ? State::Closing : (frame == LastFrame ? State::Open : State::Opening);
+    }
+    init(x, 0, z, 1.0 / (LastFrame * ActorSystem::Tick), static_cast<double>(frame) / LastFrame, state);
+}
+
+int Rampage::Door::frame() const
+{
+    return static_cast<int>(std::lround(percentOpen * LastFrame));
+}
+
 bool Rampage::Level::contains(int x, int y) const
 {
     return x >= 0 && y >= 0 && x < width && y < height;
@@ -405,11 +422,15 @@ bool Rampage::Level::isDoor(int x, int y) const
 
 bool Rampage::Level::blocksActor(int x, int y) const
 {
-    if (!contains(x, y) || wallTexture(x, y) >= 0)
+    if (!contains(x, y))
     {
         return true;
     }
     const int cell = y * width + x;
+    if (isDoor(x, y) ? doors.at(cell).stateType == VoxelDoorAnimationStateType::Closed : wallTexture(x, y) >= 0)
+    {
+        return true;
+    }
     const int floorFlat = (floors[cell] & 0xFF) - 1;
     if (floorFlat >= 0 && floorFlat < static_cast<int>(solidFlats.size()) && solidFlats[floorFlat])
     {

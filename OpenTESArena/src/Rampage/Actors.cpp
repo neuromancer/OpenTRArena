@@ -240,6 +240,13 @@ int Rampage::ActorSystem::totalArmor() const
     return std::accumulate(armor.begin(), armor.end(), 0);
 }
 
+bool Rampage::ActorSystem::occupiesCell(Int2 cell) const
+{
+    return std::any_of(instances.begin(), instances.end(), [&](const Actor &actor) {
+        return actor.active && actor.animation.currentStateIndex == Live && cellOf(actor.position) == cell;
+    });
+}
+
 void Rampage::ActorSystem::hitPlayer(int power)
 {
     // 405b first applies the hit location's protection and armor, then carries excess damage to health.
@@ -348,8 +355,9 @@ void Rampage::ActorSystem::moveEnemy(const Level &level, Actor &actor, Int2 play
     }
 }
 
-void Rampage::ActorSystem::step(const Level &level, Int2 player, EncounterEvents &events)
+void Rampage::ActorSystem::step(const Level &level, const Camera &camera, EncounterEvents &events)
 {
+    const Int2 player = playerPosition(camera);
     const Int2 cell = cellOf(player);
     if (cell != waypointOrigin || waypointWallRevision != level.wallRevision)
     {
@@ -426,16 +434,6 @@ void Rampage::ActorSystem::step(const Level &level, Int2 player, EncounterEvents
     }
     ++ticks;
     weaponAnimation.update(Tick);
-}
-
-void Rampage::ActorSystem::update(const Level &level, const Camera &player, double dt, EncounterEvents &events)
-{
-    elapsed += dt;
-    while (elapsed >= Tick && playerHealth > 0)
-    {
-        elapsed -= Tick;
-        step(level, playerPosition(player), events);
-    }
 }
 
 int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, bool freeLook) const
