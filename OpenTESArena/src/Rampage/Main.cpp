@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include "SDL.h"
+#include "Cinematic.h"
 #include "GameplayHud.h"
 #include "LevelRenderer.h"
 #include "MenuArt.h"
@@ -40,6 +41,8 @@ namespace
         Slots,
         Schematic,
         ComponentList,
+        Cinematic,
+        Victory,
         Level
     };
 
@@ -139,7 +142,8 @@ namespace
         Frame menu = loadMenu("MAINMENU.MNU");
         Frame setup = loadMenu("SETUP.MNU");
         Frame slots = loadMenu("LOADSAVE.MNU");
-        Frame schematic;
+        Frame panel; // Retail schematic, cinematic frame, or final score screen.
+        std::optional<Cinematic> cinematic;
         SaveMenu saveMenu;
         const bool unlockCheatsAtLaunch;
         uint64_t levelGeneration = 0;
@@ -152,6 +156,7 @@ namespace
 
         void enterLevel()
         {
+            level->actors.difficulty = difficulty;
             if (unlockCheatsAtLaunch) level->actors.stats.cheats.enabled = true;
             ++levelGeneration;
             screen = Screen::Level;
@@ -160,8 +165,54 @@ namespace
 
         void showSchematic(bool list)
         {
-            schematic = makeVtecMenu(level->actors.stats.vtecParts, list);
+            panel = makeVtecMenu(level->actors.stats.vtecParts, list);
             screen = list ? Screen::ComponentList : Screen::Schematic;
+        }
+
+        void nextClip()
+        {
+            if (cinematic->next(panel, audio)) return;
+            const bool victory = cinematic->sequence == Cinematic::Ending;
+            const bool played = cinematic->revision > 0;
+            cinematic.reset();
+            if (victory)
+            {
+                panel = makeVictoryMenu(*level);
+                screen = Screen::Victory;
+                message = "Meta-Node off-line";
+            }
+            else
+            {
+                screen = Screen::Level;
+                if (!played) showSchematic(false);
+                hud.showNotice({"V-TEC PPC ASSEMBLED", 5});
+                EncounterEvents events;
+                events.music = level->actors.combatMusic;
+                playEncounter(events);
+            }
+        }
+
+        void playCinematic(Cinematic::Sequence sequence)
+        {
+            cinematic.emplace(sequence);
+            screen = Screen::Cinematic;
+            audio.stopSounds();
+            if (sequence == Cinematic::Ending) audio.playMusic("WIN.XFM", false);
+            else
+            {
+                audio.stopMusic();
+                audio.playSoundOneShot("VTECDONE.VOC");
+            }
+            nextClip();
+        }
+
+        void finishVictory()
+        {
+            screen = Screen::MainMenu;
+            returnFromSetup = Screen::MainMenu;
+            message.clear();
+            audio.stopSounds();
+            audio.playMusic("INTRO.XFM", true);
         }
 
         void scanFloor()
@@ -321,7 +372,8 @@ namespace
             }
             hud.target = target;
             playEncounter(events);
-            if (level->actors.stats.health == 0)
+            if (level->actors.victoryTicks == 0) playCinematic(Cinematic::Ending);
+            else if (level->actors.stats.health == 0)
             {
                 screen = Screen::MainMenu;
                 message = "You were killed. Select New Game to restart.";
@@ -331,6 +383,7 @@ namespace
 
         void movePlayer(double forward, double sideways)
         {
+            if (level->actors.victoryTicks >= 0) return;
             const int stairs = moveCamera(*level, camera, forward, sideways);
             const bool wasTouching = touchingStair;
             touchingStair = stairs != 0;
@@ -349,6 +402,7 @@ namespace
                     Level next = loadLevel(destination, level->actors.stats, defeatedOnFloor[destination]);
                     defeatedOnFloor[level->number] = level->actors.defeated;
                     next.actors.weapon = level->actors.weapon;
+                    next.actors.difficulty = difficulty;
                     level = std::move(next);
                 }
                 catch (const std::runtime_error &error)
@@ -367,16 +421,22 @@ namespace
             }
 
             const int cell = static_cast<int>(camera.y) * level->width + static_cast<int>(camera.x);
-            const Pickup item = level->pickupAt(cell);
+            const int drop = level->actors.dropAt(cell);
+            const Pickup item = drop < 0 ? level->pickupAt(cell) : static_cast<Pickup>(level->actors.instances[drop].info().ammoDrop);
             if (item == Pickup::None) return;
             const auto oldParts = level->actors.stats.vtecParts;
             const auto notice = level->actors.takeItem(item, level->number);
             if (notice)
             {
-                level->walls[cell] = 0;
+                if (drop >= 0) level->actors.instances[drop].ammoDropCell = -1;
+                else level->walls[cell] = 0;
                 if (!notice->text.empty()) hud.showNotice(*notice);
                 audio.playSoundOneShot(level->sounds[30]);
-                if (oldParts != level->actors.stats.vtecParts) showSchematic(false);
+                if (oldParts != level->actors.stats.vtecParts)
+                {
+                    if (level->actors.stats.vtecParts.all()) playCinematic(Cinematic::Assembly);
+                    else showSchematic(false);
+                }
             }
         }
 
@@ -446,6 +506,8 @@ namespace
             {
                 finishSlotAction(saveMenu.click({x, y}, *this));
             }
+            else if (screen == Screen::Cinematic) nextClip();
+            else if (screen == Screen::Victory) finishVictory();
             else if (screen == Screen::ComponentList) showSchematic(false);
             else if (screen == Screen::Schematic)
             {
@@ -482,6 +544,8 @@ namespace
             {
                 finishSlotAction(saveMenu.key(k, *this));
             }
+            else if (screen == Screen::Cinematic) nextClip();
+            else if (screen == Screen::Victory) finishVictory();
             else if (screen == Screen::ComponentList) showSchematic(false);
             else if (screen == Screen::Schematic)
             {
@@ -555,7 +619,9 @@ namespace
                 return slots;
             case Screen::Schematic:
             case Screen::ComponentList:
-                return schematic;
+            case Screen::Cinematic:
+            case Screen::Victory:
+                return panel;
             case Screen::Level:
                 break;
             }
@@ -569,6 +635,7 @@ namespace
             case Screen::MainMenu: return difficulty;
             case Screen::Setup: return volumeRevision;
             case Screen::Slots: return saveMenu.revision;
+            case Screen::Cinematic: return cinematic->revision;
             case Screen::Schematic:
             case Screen::ComponentList: return static_cast<unsigned>(level->actors.stats.vtecParts.to_ulong());
             default: return 0;
@@ -948,7 +1015,9 @@ namespace
             const double elapsed = std::chrono::duration<double>(now - last).count();
             const double dt = std::min(elapsed, 0.05);
             last = now;
-            if (game.screen == Screen::Level && focused && !cheatInput.waiting)
+            if (focused && game.screen == Screen::Cinematic && !game.cinematic->update(std::min(elapsed, 0.25), game.panel, game.audio))
+                game.nextClip();
+            else if (game.screen == Screen::Level && focused && !cheatInput.waiting)
             {
                 const uint8_t *keys = SDL_GetKeyboardState(nullptr);
                 game.camera.angle += (keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT]) * 2.4 * dt;
@@ -1444,6 +1513,218 @@ namespace
             throw std::runtime_error("Ctrl+5 did not open exactly the current floor gate");
     }
 
+    void checkEnemy(Game &game, Display &display, ActorType type, const fs::path &saves)
+    {
+        auto &level = *game.level;
+        auto &actors = level.actors;
+        const auto it = std::find_if(actors.instances.begin(), actors.instances.end(), [type](const Actor &a) { return a.type == type; });
+        if (it == actors.instances.end()) throw std::runtime_error("Missing retail enemy on floor " + std::to_string(level.number));
+        Actor &enemy = *it;
+        // Isolate this encounter on a clear ten-cell approach in its own retail map.
+        int run = 0, cell = 0;
+        for (; cell < level.width * level.height; ++cell)
+        {
+            const int x = cell % level.width, y = cell / level.width;
+            run = x >= 18 && !level.blocksActor(x, y) ? run + 1 : 0;
+            if (run == 10) break;
+        }
+        if (run != 10) throw std::runtime_error("Missing test corridor");
+        game.camera = {cell % level.width - 8.5, cell / level.width + 0.5, 0};
+        for (Actor &other : actors.instances) other.position = {64, 64};
+        enemy.position = {128 * (cell % level.width) + 64, 128 * (cell / level.width) + 64};
+        const Int2 start = enemy.position;
+        actors.random.srand(17);
+        const int armor = actors.stats.totalArmor();
+        for (int i = 0; i < 250 && actors.stats.totalArmor() == armor; ++i) game.updateLevel(ActorSystem::Tick);
+        if (enemy.position == start || actors.stats.totalArmor() == armor ||
+            game.hud.target != it - actors.instances.begin())
+            throw std::runtime_error(std::string("Enemy did not approach, shoot and register in the scanner: ") + enemy.info().name);
+        display.draw(game);
+
+        const bool node = type == ActorType::MetaNode;
+        actors.stats.cheats.enabled = true;
+        actors.stats.cheats.noDamage = true; // Keep a stationary firing test alive through heat recharge.
+        const auto ready = [&]() {
+            for (int i = 0; i < 32 && actors.weapon.animation.currentStateIndex != EquippedWeapon::Ready; ++i)
+                game.updateLevel(ActorSystem::Tick);
+            if (actors.weapon.animation.currentStateIndex != EquippedWeapon::Ready) throw std::runtime_error("Weapon did not become ready");
+        };
+        if (node)
+        {
+            actors.stats.weapons.set(static_cast<int>(WeaponType::M30));
+            actors.selectWeapon(WeaponType::M30);
+            ready();
+            actors.stats.grenade = 2;
+            game.fire();
+            if (enemy.health != enemy.maxHealth()) throw std::runtime_error("Grenades damaged the Meta-Node");
+            ready();
+        }
+        actors.stats.weapons.set(static_cast<int>(WeaponType::Vtec));
+        actors.selectWeapon(WeaponType::Vtec);
+        ready();
+        if (node)
+        {
+            actors.stats.watts = 200;
+            actors.stats.vtecParts.reset(0);
+            game.fire();
+            actors.stats.vtecParts.set(0);
+            if (enemy.health != enemy.maxHealth()) throw std::runtime_error("An unassembled PPC damaged the Meta-Node");
+            ready();
+            // Fire away from the target while cycling all four power settings.
+            game.camera.angle += std::numbers::pi;
+            int &heat = actors.stats.ammo[PlayerStats::Charge];
+            for (const int watts : {50, 100, 150, 200})
+            {
+                game.key(SDLK_F8);
+                const int before = heat;
+                game.fire();
+                if (actors.stats.watts != watts || heat != before - watts) throw std::runtime_error("Incorrect PPC heat draw");
+                ready();
+            }
+            heat = 199;
+            const auto &accuracy = actors.stats.accuracy[static_cast<int>(WeaponType::Vtec)];
+            const auto shots = accuracy.shots;
+            game.fire();
+            game.updateLevel(ActorSystem::Tick);
+            if (accuracy.shots != shots || heat != 210) throw std::runtime_error("Incorrect PPC heat recovery");
+            game.camera.angle -= std::numbers::pi;
+        }
+        actors.stats.watts = 100;
+        game.fire();
+        if (enemy.health != enemy.maxHealth() - std::max(0, 100 - enemy.info().resistance))
+            throw std::runtime_error("Incorrect retail ballistic resistance");
+        if (type == ActorType::Infiltrator)
+        {
+            for (int i = 0; i < 8; ++i) game.updateLevel(ActorSystem::Tick);
+            if (!enemy.exposed) throw std::runtime_error("The CSM-101 did not shed its disguise");
+            ready();
+            game.fire();
+            for (int i = 0; i < 4; ++i) game.updateLevel(ActorSystem::Tick);
+            if (enemy.pose != Actor::Down || actors.defeated.test(it - actors.instances.begin()))
+                throw std::runtime_error("Knocked-down CSM-101 counted as a kill");
+            const auto file = saves / "fallen-checkpoint";
+            saveGame(saves, file, "Exposed Infiltrator", game);
+            const auto restored = loadGame(file);
+            fs::remove(file);
+            const auto &fallen = restored.level->actors.instances[it - actors.instances.begin()];
+            if (!fallen.exposed || fallen.pose != Actor::Down || fallen.health != enemy.health || fallen.regenTicks != enemy.regenTicks)
+                throw std::runtime_error("Save lost the Infiltrator's recovery state");
+            for (int i = 0; i < 250 && enemy.health < 0; ++i) game.updateLevel(ActorSystem::Tick);
+            if (enemy.health < 0) throw std::runtime_error("CSM-101 did not regenerate");
+        }
+        actors.stats.watts = 200;
+        for (int i = 0; i < 1600 && !actors.defeated.test(it - actors.instances.begin()); ++i)
+            game.updateLevel(ActorSystem::Tick, false, true);
+        if (!actors.defeated.test(it - actors.instances.begin()) || actors.stats.score < enemy.info().score)
+            throw std::runtime_error(std::string("Could not destroy ") + enemy.info().name);
+    }
+
+    void checkCampaign(Game &game, Display &display, const fs::path &saves)
+    {
+        for (int d = 0; d < 3; ++d)
+        {
+            game.activate(static_cast<MainAction>(Easy + d));
+            game.newGame();
+            auto &a = game.level->actors;
+            a.stats.health = 20;
+            a.takeItem(Pickup::MedPack, 1);
+            constexpr int health[] = {70, 45, 32};
+            if (a.stats.health != health[d]) throw std::runtime_error("Difficulty did not change medical supplies");
+        }
+        game.activate(Normal);
+        game.newGame();
+        const auto playClips = [&]() {
+            int clips = 0;
+            while (game.screen == Screen::Cinematic)
+            {
+                display.draw(game);
+                while (game.cinematic->update(0.25, game.panel, game.audio)) {}
+                game.nextClip();
+                ++clips;
+            }
+            return clips;
+        };
+        const auto descend = [&]() {
+            const auto &level = *game.level;
+            const int next = level.number + 1;
+            for (int cell = 0; cell < level.width * level.height; ++cell)
+            {
+                const int x = cell % level.width, y = cell / level.width;
+                if (level.stairDirection(x, y) != 1) continue;
+                for (Int2 dir : {Int2(1,0), Int2(0,1), Int2(-1,0), Int2(0,-1)})
+                {
+                    if (level.blocksActor(x - dir.x, y - dir.y)) continue;
+                    game.camera = {x + 0.5 - 0.7 * dir.x, y + 0.5 - 0.7 * dir.y, std::atan2(dir.y, dir.x)};
+                    game.movePlayer(0, 0);
+                    game.movePlayer(0.12, 0);
+                    if (game.level->number == next) return;
+                }
+            }
+            throw std::runtime_error("Could not descend to floor " + std::to_string(next));
+        };
+        constexpr int firstFloors[] = {1, 1, 8, 3, 16, 24, 32};
+        for (int floor = 1; floor <= 32; ++floor)
+        {
+            auto &level = *game.level;
+            auto &stats = level.actors.stats;
+            if (!stats.vtecParts.all())
+            {
+                const bool present = (floor >= 2 && floor <= 8) || (floor >= 13 && floor <= 15);
+                const char *notice = present ? "NEUROSCAN: INDICATES AT LEAST ONE VTEC PART" : "NEUROSCAN: NO VTEC PARTS DETECTED";
+                if (game.hud.notice.text != notice) throw std::runtime_error("Incorrect NeuroScan on floor " + std::to_string(floor));
+            }
+            for (int cell = 0; cell < level.width * level.height; ++cell)
+            {
+                const Pickup pickup = level.pickupAt(cell);
+                if (!isVtecPart(pickup) && pickup != Pickup::AccessCard) continue;
+                game.camera = {cell % level.width + 0.5, cell / level.width + 0.5, 0};
+                const auto before = stats.vtecParts;
+                game.movePlayer(0, 0);
+                if (before == stats.vtecParts) continue;
+                if (stats.vtecParts.all())
+                {
+                    const int played = playClips();
+                    if (played != Cinematic::isAvailable("vtec.flc") ||
+                        !stats.weapons.test(static_cast<int>(WeaponType::Vtec))) throw std::runtime_error("PPC assembly failed");
+                }
+                else if (game.screen != Screen::Schematic) throw std::runtime_error("Missing component schematic");
+                if (game.screen == Screen::Schematic) game.key(SDLK_RETURN);
+            }
+            for (int type = 2; type < static_cast<int>(Enemies.size()); ++type)
+            {
+                if (firstFloors[type] != floor) continue;
+                if (floor == 32 && !stats.vtecParts.all()) throw std::runtime_error("Missing retail V-Tec components");
+                const auto collected = stats;
+                const auto equipped = level.actors.weapon;
+                checkEnemy(game, display, static_cast<ActorType>(type), saves);
+                if (floor != 32)
+                {
+                    stats = collected;
+                    level.actors.weapon = equipped;
+                }
+            }
+            if (floor < 32) descend();
+        }
+        const auto file = saves / "victory-checkpoint";
+        saveGame(saves, file, "Meta-Node destroyed", game);
+        static_cast<GameSession &>(game) = loadGame(file);
+        fs::remove(file);
+        game.enterLevel();
+        for (int i = 0; i < 7; ++i) game.updateLevel(ActorSystem::Tick);
+        const int clips = playClips();
+        int available = 0;
+        for (const auto name : {"metdeath.flc", "runelev.flc", "seq.flc", "getcar.flc", "ctest.flc",
+                                "tunnel.flc", "cybor.flc", "endflc.flc", "handwin.flc"})
+            if (Cinematic::isAvailable(name)) ++available;
+        if (game.screen != Screen::Victory || clips != available) throw std::runtime_error("Incomplete retail ending");
+        display.draw(game);
+        game.key(SDLK_RETURN);
+        if (game.screen != Screen::MainMenu) throw std::runtime_error("Could not leave the ending");
+        std::cout << "All 14 V-Tec parts, five late-game encounters and victory verified (" << clips << " ending clips)\n";
+        game.level->actors.stats.cheats = {};
+        game.newGame();
+    }
+
     std::vector<uint32_t> checkOpening(Game &game, bool vulkan, const fs::path &saves)
     {
         Display display(vulkan, true);
@@ -1525,6 +1806,7 @@ namespace
         checkSavedGames(game, display, saves);
         checkFloorTwoEquipment(game, display, saves);
         checkCheats(display, saves);
+        checkCampaign(game, display, saves);
         return opening;
     }
 

@@ -69,7 +69,9 @@ namespace Rampage
         int stairDirection(int x, int y) const;
         bool requiresAccessCard() const;
         Pickup pickupAt(int cell) const;
+        std::optional<ActorType> enemySpawnAt(int cell) const;
         bool isDoor(int x, int y) const;
+        std::optional<int> openDoorAt(int x, int y);
         bool blocksActor(int x, int y, double elevation = 0.0) const;
         void update(const Camera &player, double dt, EncounterEvents &events, bool freeLook = false, bool triggerHeld = false);
     };

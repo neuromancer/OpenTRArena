@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <limits>
 
 #include "Compression.h"
 #include "FLCFile.h"
@@ -92,14 +93,16 @@ struct ChunkHeader
 bool FLCFile::init(const char *filename)
 {
 	Buffer<std::byte> src;
-	if (!VFS::Manager::get().read(filename, &src))
+	auto &vfs = VFS::Manager::get();
+	const bool read = vfs.exists(filename) ? vfs.read(filename, &src) : vfs.readCaseInsensitive(filename, &src);
+	if (!read || src.getCount() < 128)
 	{
 		DebugLogError("Could not read \"" + std::string(filename) + "\".");
 		return false;
 	}
 
 	const uint8_t *srcPtr = reinterpret_cast<const uint8_t*>(src.begin());
-	const uint8_t *srcEnd = reinterpret_cast<const uint8_t*>(src.end());
+	const uint32_t srcSize = static_cast<uint32_t>(src.getCount());
 
 	// Get the header data. Some of it is just miscellaneous (last updated, etc.),
 	// or only used in later versions with the EGI modifications.
@@ -120,6 +123,10 @@ bool FLCFile::init(const char *filename)
 		return false;
 	}
 
+	if (!header.frames || !header.width || !header.height ||
+		header.width > std::numeric_limits<int>::max() / header.height) return false;
+	this->images.clear();
+	this->palettes.clear();
 	this->secondsPerFrame = static_cast<double>(header.speed) / 1000.0;
 	this->width = header.width;
 	this->height = header.height;
@@ -131,12 +138,14 @@ bool FLCFile::init(const char *filename)
 
 	// Start decoding frames. The data starts after the header.
 	uint32_t dataOffset = sizeof(FLICHeader);
-	while ((srcPtr + dataOffset) < srcEnd)
+	while (this->getFrameCount() < header.frames)
 	{
+		if (srcSize - dataOffset < sizeof(FrameHeader)) return false;
 		const uint8_t *framePtr = srcPtr + dataOffset;
 		const FrameHeader frameHeader(Bytes::getLE32(framePtr),
 			Bytes::getLE16(framePtr + 4), Bytes::getLE16(framePtr + 6));
 
+		if (frameHeader.size < sizeof(FrameHeader) || frameHeader.size > srcSize - dataOffset) return false;
 		if (frameHeader.type == FrameType::FRAME_TYPE)
 		{
 			// Check each chunk's type and decode its data if relevant.
@@ -144,6 +153,7 @@ bool FLCFile::init(const char *filename)
 			for (uint16_t i = 0; i < frameHeader.chunkCount; i++)
 			{
 				// Pointer to the chunk's header.
+				if (frameHeader.size - chunkOffset < 6) return false;
 				const uint8_t *chunkPtr = framePtr + chunkOffset;
 
 				const ChunkHeader chunkHeader(Bytes::getLE32(chunkPtr),
@@ -151,14 +161,18 @@ bool FLCFile::init(const char *filename)
 
 				// The struct alignment of 8 means sizeof(ChunkHeader) wouldn't
 				// be accurate here, so 6 is used instead.
+				if (chunkHeader.size < 6 || chunkHeader.size > frameHeader.size - chunkOffset) return false;
 				const uint8_t *chunkData = chunkPtr + 6;
+				const int dataSize = static_cast<int>(chunkHeader.size - 6);
 
 				// Just concerned with palettes, full frames, and delta frames.
 				if (chunkHeader.type == ChunkType::COLOR_256)
 				{
 					// Palette.
 					Palette palette;
-					if (!FLCFile::readPalette(chunkData, &palette))
+					if (this->palettes.empty()) palette.fill(Colors::Black);
+					else palette = this->palettes.back();
+					if (!FLCFile::readPalette(chunkData, dataSize, &palette))
 					{
 						DebugLogError("Could not read .FLC palette.");
 						return false;
@@ -169,18 +183,12 @@ bool FLCFile::init(const char *filename)
 				else if (chunkHeader.type == ChunkType::FLI_BRUN)
 				{
 					// Full frame chunk.
-					Buffer2D<uint8_t> frame = this->decodeFullFrame(
-						chunkData, chunkHeader.size, framePixels);
-					const int paletteIndex = static_cast<int>(this->palettes.size()) - 1;
-					this->images.emplace_back(std::make_pair(paletteIndex, std::move(frame)));
+					if (!this->decodeFullFrame(chunkData, dataSize, framePixels)) return false;
 				}
 				else if (chunkHeader.type == ChunkType::FLI_SS2)
 				{
 					// Delta frame chunk.
-					Buffer2D<uint8_t> frame = this->decodeDeltaFrame(
-						chunkData, chunkHeader.size, framePixels);
-					const int paletteIndex = static_cast<int>(this->palettes.size()) - 1;
-					this->images.emplace_back(std::make_pair(paletteIndex, std::move(frame)));
+					if (!this->decodeDeltaFrame(chunkData, dataSize, framePixels)) return false;
 				}
 				else
 				{
@@ -191,6 +199,12 @@ bool FLCFile::init(const char *filename)
 
 				chunkOffset += chunkHeader.size;
 			}
+
+			// A frame with no pixel chunks holds the previous image. Keep its display time.
+			if (this->palettes.empty()) this->palettes.emplace_back().fill(Colors::Black);
+			Buffer2D<uint8_t> image(this->width, this->height);
+			std::copy(framePixels.begin(), framePixels.end(), image.begin());
+			this->images.emplace_back(static_cast<int>(this->palettes.size()) - 1, std::move(image));
 		}
 		else if (frameHeader.type == FrameType::PREFIX_CHUNK)
 		{
@@ -206,46 +220,40 @@ bool FLCFile::init(const char *filename)
 		dataOffset += frameHeader.size;
 	}
 
-	// Pop the last frame off, since they all seem to loop around to the beginning
-	// at the end.
-	this->images.pop_back();
+	// The declared frame count excludes the optional wraparound delta.
 	return true;
 }
 
-bool FLCFile::readPalette(const uint8_t *chunkData, Palette *dst)
+bool FLCFile::readPalette(const uint8_t *chunkData, int chunkSize, Palette *dst)
 {
 	DebugAssert(chunkData != nullptr);
 	DebugAssert(dst != nullptr);
 
-	// The number of elements (i.e., "groups" of pixels) should be one.
-	const uint16_t elementCount = Bytes::getLE16(chunkData);
-	if (elementCount != 1)
+	if (chunkSize < 2) return false;
+	const int packets = Bytes::getLE16(chunkData);
+	int offset = 2, index = 0;
+	for (int i = 0; i < packets; ++i)
 	{
-		DebugLogError("Unusual palette element count \"" + std::to_string(elementCount) + "\".");
-		return false;
-	}
-
-	// Read through the RGB components and place them in the palette. There isn't a need for
-	// the first color to be transparent. Skip count and color count should both be ignored
-	// (one byte each).
-	const uint8_t *colorData = chunkData + 4;
-	for (size_t i = 0; i < dst->size(); i++)
-	{
-		const uint8_t *ptr = colorData + (i * 3);
-		const uint8_t r = *(ptr + 0);
-		const uint8_t g = *(ptr + 1);
-		const uint8_t b = *(ptr + 2);
-		(*dst)[i] = Color(r, g, b, 255);
+		if (chunkSize - offset < 2) return false;
+		index += chunkData[offset++];
+		const int encoded = chunkData[offset++];
+		const int count = encoded == 0 ? 256 : encoded;
+		if (index + count > static_cast<int>(dst->size()) || chunkSize - offset < count * 3) return false;
+		for (int j = 0; j < count; ++j)
+		{
+			(*dst)[index++] = Color(chunkData[offset], chunkData[offset + 1], chunkData[offset + 2], 255);
+			offset += 3;
+		}
 	}
 
 	return true;
 }
 
-Buffer2D<uint8_t> FLCFile::decodeFullFrame(const uint8_t *chunkData,
+bool FLCFile::decodeFullFrame(const uint8_t *chunkData,
 	int chunkSize, Buffer2D<uint8_t> &initialFrame)
 {
 	// Decode a fullscreen image chunk. Most likely the first image in the FLIC.
-	Buffer<uint8_t> decomp(this->width * this->height);
+	uint8_t *decomp = initialFrame.begin();
 
 	// The chunk data is organized in rows, and each row has packets of compressed
 	// pixels. The number of lines is the height of the FLIC.
@@ -264,7 +272,9 @@ Buffer2D<uint8_t> FLCFile::decodeFullFrame(const uint8_t *chunkData,
 		while (rowPixelsDone < this->width)
 		{
 			// The meaning of "type" depends on its sign.
-			const int8_t type = *(chunkData + offset);
+			if (chunkSize - offset < 2) return false;
+			const int type = static_cast<int8_t>(chunkData[offset]);
+			if (std::abs(type) > this->width - rowPixelsDone) return false;
 
 			if (type > 0)
 			{
@@ -284,7 +294,8 @@ Buffer2D<uint8_t> FLCFile::decodeFullFrame(const uint8_t *chunkData,
 			{
 				// "Type" is a pixel count for how many to copy from the packet 
 				// to the output.
-				const int8_t pixelCount = -type;
+				const int pixelCount = -type;
+				if (pixelCount > chunkSize - offset - 1) return false;
 
 				for (int i = 0; i < pixelCount; i++)
 				{
@@ -297,26 +308,21 @@ Buffer2D<uint8_t> FLCFile::decodeFullFrame(const uint8_t *chunkData,
 			}
 			else
 			{
-				DebugCrash("Byte run error (packet cannot be zero).");
+				return false;
 			}
 		}
 	}
 
-	// Write the decoded frame to the initial (scratch) frame.
-	std::copy(decomp.begin(), decomp.end(), initialFrame.begin());
-
-	// Return a copy of the decoded frame.
-	Buffer2D<uint8_t> image(this->width, this->height);
-	std::copy(decomp.begin(), decomp.end(), image.begin());
-	return image;
+	return true;
 }
 
-Buffer2D<uint8_t> FLCFile::decodeDeltaFrame(const uint8_t *chunkData,
+bool FLCFile::decodeDeltaFrame(const uint8_t *chunkData,
 	int chunkSize, Buffer2D<uint8_t> &initialFrame)
 {
 	// Decode a delta frame chunk. The majority of FLIC frames are this format.
 
 	// The line count is the number of rows with encoded packets.
+	if (chunkSize < 2) return false;
 	const uint16_t lineCount = Bytes::getLE16(chunkData);
 
 	// Current row.
@@ -333,8 +339,9 @@ Buffer2D<uint8_t> FLCFile::decodeDeltaFrame(const uint8_t *chunkData,
 
 		// Walk through the data until a non-negative packet is found.
 		uint8_t *initialFramePtr = initialFrame.begin();
-		while (offset < chunkSize)
+		for (;;)
 		{
+			if (chunkSize - offset < 2 || y >= this->height) return false;
 			const int16_t packet = Bytes::getLE16(chunkData + offset);
 			offset += 2;
 
@@ -347,7 +354,7 @@ Buffer2D<uint8_t> FLCFile::decodeDeltaFrame(const uint8_t *chunkData,
 				if (bit14)
 				{
 					// Bit 15 and 14 are set. Skip some rows.
-					const int16_t skipCount = -packet;
+					const int skipCount = -packet;
 					y += skipCount;
 				}
 				else
@@ -357,9 +364,6 @@ Buffer2D<uint8_t> FLCFile::decodeDeltaFrame(const uint8_t *chunkData,
 					const uint8_t pixel = packet & 0x00FF;
 					const int dstIndex = (this->width - 1) + (y * this->width);
 					initialFramePtr[dstIndex] = pixel;
-
-					// Go to the next row.
-					y++;
 				}
 			}
 			else
@@ -378,11 +382,13 @@ Buffer2D<uint8_t> FLCFile::decodeDeltaFrame(const uint8_t *chunkData,
 		for (int i = 0; i < packetCount; i++)
 		{
 			// The first byte is the column skip count.
+			if (chunkSize - offset < 2) return false;
 			x += *(chunkData + offset);
 
 			// The second byte is the type (or count).
-			const int8_t count = *(chunkData + offset + 1);
+			const int count = static_cast<int8_t>(chunkData[offset + 1]);
 			offset += 2;
+			if (2 * std::abs(count) > this->width - x || (count < 0 ? 2 : 2 * count) > chunkSize - offset) return false;
 
 			// The sign of "count" determines how the next few bytes are interpreted.
 			if (count > 0)
@@ -412,7 +418,7 @@ Buffer2D<uint8_t> FLCFile::decodeDeltaFrame(const uint8_t *chunkData,
 				const uint8_t color2 = *(chunkData + offset + 1);
 
 				// Reverse the sign of count so it's positive.
-				const int8_t positiveCount = -count;
+				const int positiveCount = -count;
 
 				for (int j = 0; (j < positiveCount) && (x < this->width); j++)
 				{
@@ -428,19 +434,10 @@ Buffer2D<uint8_t> FLCFile::decodeDeltaFrame(const uint8_t *chunkData,
 
 				offset += 2;
 			}
-			else
-			{
-				DebugCrash("Delta packet type cannot be zero.");
-			}
 		}
 	}
 
-	// Use the modified initial frame as the source instead of a separate
-	// decompressed buffer.
-	const uint8_t *srcPixels = initialFrame.begin();
-	Buffer2D<uint8_t> image(this->width, this->height);
-	std::copy(srcPixels, srcPixels + (initialFrame.getWidth() * initialFrame.getHeight()), image.begin());
-	return image;
+	return true;
 }
 
 int FLCFile::getFrameCount() const

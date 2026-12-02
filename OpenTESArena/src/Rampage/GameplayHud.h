@@ -56,7 +56,7 @@ namespace Rampage
         FontDefinition font;
         std::array<WeaponArt, Weapons.size()> weaponArt;
         Picture targetFrame;
-        std::array<std::vector<Picture>, 2> portraits;
+        std::array<std::vector<Picture>, Enemies.size()> portraits;
         ScopedUiTextureRef readouts, vitals, scanner, fullMap;
         std::array<uint8_t, 256> flatColors{};
         std::optional<std::array<int, 7>> lastReadouts;

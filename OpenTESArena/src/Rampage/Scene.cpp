@@ -54,6 +54,19 @@ int Rampage::moveCamera(const Level &level, Camera &camera, double forward, doub
     return stairs;
 }
 
+std::optional<int> Rampage::Level::openDoorAt(int x, int y)
+{
+    const auto it = doors.find(y * width + x);
+    if (!contains(x, y) || it == doors.end() || it->second.stateType != VoxelDoorAnimationStateType::Closed)
+        return std::nullopt;
+    auto &door = it->second;
+    // Retail starts at frame one. Movement and sight can pass immediately.
+    door.setStateType(VoxelDoorAnimationStateType::Opening);
+    door.update(ActorSystem::Tick);
+    ++wallRevision;
+    return 31 + static_cast<int>(door.type);
+}
+
 std::optional<int> Rampage::openDoor(Level &level, const Camera &camera)
 {
     const Double2 forward(std::cos(camera.angle), std::sin(camera.angle));
@@ -68,15 +81,7 @@ std::optional<int> Rampage::openDoor(Level &level, const Camera &camera)
         }
         if (level.isDoor(x, y))
         {
-            auto &door = level.doors.at(y * level.width + x);
-            if (door.stateType == VoxelDoorAnimationStateType::Closed)
-            {
-                // Retail 07a7 sets frame one immediately. Movement and sight can pass from this frame.
-                door.setStateType(VoxelDoorAnimationStateType::Opening);
-                door.update(ActorSystem::Tick);
-                ++level.wallRevision;
-                return 31 + static_cast<int>(door.type);
-            }
+            if (const auto slot = level.openDoorAt(x, y)) return slot;
         }
         else if (level.wallTexture(x, y) >= 0 && level.blocksActor(x, y, camera.elevation))
         {

@@ -27,6 +27,7 @@ set(src OpenTESArena/src)
 add_executable(rampage
     ${src}/Rampage/Main.cpp
     ${src}/Rampage/Actors.cpp
+    ${src}/Rampage/Cinematic.cpp
     ${src}/Rampage/GameplayHud.cpp
     ${src}/Rampage/MenuArt.cpp
     ${src}/Rampage/Music.cpp
@@ -38,6 +39,7 @@ add_executable(rampage
     ${src}/Assets/CFAFile.cpp
     ${src}/Assets/CIFFile.cpp
     ${src}/Assets/DFAFile.cpp
+    ${src}/Assets/FLCFile.cpp
     ${src}/Assets/Compression.cpp
     ${src}/Assets/IMGFile.cpp
     ${src}/Assets/COLFile.cpp

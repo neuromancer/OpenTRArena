@@ -166,10 +166,10 @@ namespace
         uploadMesh(renderer, mesh, positions, normals, uvs, indices);
     }
 
-    Matrix4d billboardTransform(Double3 feet, const Sprite &sprite, const Double3 &origin, const Matrix4d &rotation)
+    Matrix4d billboardTransform(Double3 feet, const Sprite &sprite, const Double3 &origin, const Matrix4d &rotation, double scale = 1.0)
     {
         const auto position = Matrix4d::translation(feet.x - origin.x, feet.y - origin.y, feet.z - origin.z);
-        return position * (rotation * Matrix4d::scale(1.0, sprite.height / 128.0, sprite.width / 128.0));
+        return position * (rotation * Matrix4d::scale(1.0, sprite.height * scale / 128.0, sprite.width * scale / 128.0));
     }
 } // namespace
 
@@ -235,7 +235,7 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
     constexpr double normals[12] = {};
     constexpr double uvs[] = {0, 0, 0, 1, 1, 1, 1, 0};
     uploadMesh(renderer, billboard, corners, normals, uvs, MeshUtils::DefaultQuadVertexIndices);
-    movingTransforms.resize(level.actors.instances.size() + level.doors.size() * VoxelDoorVisibilityInstance::MAX_FACE_COUNT);
+    movingTransforms.resize(2 * level.actors.instances.size() + level.doors.size() * VoxelDoorVisibilityInstance::MAX_FACE_COUNT);
     if (!movingTransforms.empty())
     {
         movingTransformBuffer = checked(renderer.createUniformBufferMatrix4s(static_cast<int>(movingTransforms.size())));
@@ -413,17 +413,24 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     int drawn = drawDoors(level, camera);
     for (const Actor &actor : level.actors.instances)
     {
+        if (actor.ammoDropCell >= 0)
+        {
+            const int sprite = level.itemFlats[actor.info().ammoDrop];
+            const Double3 feet(actor.ammoDropCell % level.width + 0.5, 0.0, actor.ammoDropCell / level.width + 0.5);
+            movingTransforms[drawn] = billboardTransform(feet, level.sprites[sprite], origin, rotation);
+            visible.push_back(makeCall(billboard, materials[level.tiles.size() + sprite], fullBrightness, movingTransformBuffer, drawn++));
+        }
         if (!actor.active) continue;
         const ActorView view = level.actors.view(actor, viewer);
         const Sprite &sprite = level.sprites[view.sprite];
-        const Double3 feet(actor.position.x / 128.0, actor.elevation / 128.0, actor.position.y / 128.0);
-        const double w = sprite.width / 128.0, h = sprite.height / 128.0;
+        const Double3 feet(actor.position.x / 128.0, view.elevation / 128.0, actor.position.y / 128.0);
+        const double w = sprite.width * view.scale / 128.0, h = sprite.height * view.scale / 128.0;
         BoundingBox3D bounds;
         bounds.init(feet + Double3(0, h * 0.5, 0), w, h, w);
         bool inside, outside;
         RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
         if (outside) continue;
-        movingTransforms[drawn] = billboardTransform(feet, sprite, origin, rotation);
+        movingTransforms[drawn] = billboardTransform(feet, sprite, origin, rotation, view.scale);
         auto call = makeCall(billboard, materials[level.tiles.size() + view.sprite], fullBrightness, movingTransformBuffer, drawn++);
         if (view.mirrored) call.texCoordBufferID = mirroredTexCoords;
         visible.push_back(call);

@@ -116,7 +116,7 @@ namespace
         return true;
     }
 
-    void advance(const Level &level, Actor &actor, int heading, int speed)
+    void advance(Level &level, Actor &actor, int heading, int speed, EncounterEvents &events)
     {
         const double angle = heading * (std::numbers::pi / 256.0);
         // The DOS movement routine takes the high signed word of a 16-bit product.
@@ -125,6 +125,11 @@ namespace
         };
         const Int2 from = actor.position;
         const Int2 next{from.x + component(std::sin(angle)), from.y + component(std::cos(angle))};
+        const Int2 nextCell = cellOf(next);
+        if (actor.type >= ActorType::Terminator)
+        {
+            if (const auto slot = level.openDoorAt(nextCell.x, nextCell.y)) events.sounds.push_back(*slot);
+        }
         for (const Int2 p : {next, Int2(next.x, from.y), Int2(from.x, next.y)})
         {
             const Int2 cell = cellOf(p);
@@ -134,7 +139,7 @@ namespace
                 break;
             }
         }
-        if (actor.type == ActorType::Skimmer && (std::abs(actor.position.x - from.x) < std::abs(next.x - from.x) / 2 ||
+        if (actor.type != ActorType::Seeker && (std::abs(actor.position.x - from.x) < std::abs(next.x - from.x) / 2 ||
                                                  std::abs(actor.position.y - from.y) < std::abs(next.y - from.y) / 2))
         {
             actor.position = from;
@@ -196,8 +201,17 @@ void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
     actor.position = cellCenter({x, y});
     actor.health = actor.maxHealth();
     actor.elevation = skimmer ? 60 : 0;
-    const auto &def = definitions[static_cast<int>(type)].animation;
-    for (int i = 0; i < def.stateCount; ++i)
+    if (type >= ActorType::Terminator)
+    {
+        actor.heading = 0x118;
+        actor.cooldown = actor.info().burst;
+        actor.regenTicks = actor.info().regeneration;
+        actor.frame = type == ActorType::MetaNode ? 0 : 2;
+    }
+    const auto &art = definitions[static_cast<int>(type)];
+    const auto &def = art.animation;
+    const int states = art.actionState < 0 ? def.stateCount : art.actionState;
+    for (int i = 0; i < states; ++i)
     {
         actor.animation.addState(def.states[i].seconds, def.states[i].isLooping);
     }
@@ -205,7 +219,7 @@ void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
     if (defeated[instances.size() - 1])
     {
         // On re-entry G.EXE restores the defeated bit at the original spawn position.
-        actor.animation.setStateIndex(def.stateCount > Debris ? Debris : Explosion);
+        actor.animation.setStateIndex(states > Debris ? Debris : Explosion);
         actor.animation.update(actor.animation.targetSeconds);
     }
 }
@@ -213,21 +227,49 @@ void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
 Rampage::ActorView Rampage::ActorSystem::view(const Actor &actor, Int2 player) const
 {
     const auto &def = definitions[static_cast<int>(actor.type)];
-    const int state = actor.animation.currentStateIndex;
-    const auto &list = def.animation.keyframeLists[def.animation.states[state].keyframeListsIndex];
+    int state = actor.animation.currentStateIndex;
+    const ActorArt &art = state == Live && actor.exposed ? *def.exposed : static_cast<const ActorArt &>(def);
+    const auto &list = art.animation.keyframeLists[art.animation.states[state].keyframeListsIndex];
     const int tick = static_cast<int>(std::lround(actor.animation.progressPercent * list.keyframeCount));
     int frame = actor.animation.isLooping ? tick % list.keyframeCount : std::min(tick, list.keyframeCount - 1);
+    int direction = 0;
     bool mirrored = false;
-    if (state == Live && actor.type == ActorType::Skimmer)
+    if (state == Live && actor.type != ActorType::Seeker)
     {
         // 2db9 indexes this signed table by the relative viewing octant.
         constexpr int views[] = {0, -1, -2, -3, 4, 3, 2, 1};
         const int octant = ((actor.heading - bearing(actor.position, player) + 32) & 511) >> 6;
-        frame = actor.firing ? 5 : std::abs(views[octant]);
+        direction = std::abs(views[octant]);
         mirrored = views[octant] < 0;
+        if (actor.type == ActorType::Skimmer)
+        {
+            frame = actor.firing ? 5 : direction;
+            direction = 0;
+        }
+        else
+        {
+            frame = actor.frame;
+            if (actor.pose != Actor::Walk && actor.pose != Actor::Crouch && actor.pose != Actor::Dodge)
+                state = art.actionState;
+            if (state == art.actionState || actor.type == ActorType::MetaNode)
+            {
+                direction = 0;
+                mirrored = false;
+            }
+        }
     }
-    const int index = def.animation.getLinearizedKeyframeIndex(state, 0, frame);
-    return {def.sprites[index], mirrored};
+    const int index = art.animation.getLinearizedKeyframeIndex(state, direction, frame);
+    const bool human = actor.type == ActorType::Terminator || actor.type == ActorType::Infiltrator;
+    const double scale = actor.animation.currentStateIndex == Debris ? 1.0 :
+                         actor.type == ActorType::MetaNode ? 1.5 : human ? 0.75 : 1.0;
+    int elevation = actor.elevation;
+    if (actor.animation.currentStateIndex == Live && state == art.actionState)
+    {
+        if (actor.type == ActorType::Terminator) elevation -= 14;
+        else if (actor.exposed) elevation -= 22;
+        else if (actor.type == ActorType::MetaGuard) elevation -= 9;
+    }
+    return {art.sprites[index], mirrored, scale, elevation};
 }
 
 std::optional<Int2> Rampage::ActorSystem::chooseWaypoint(const Level &level, const Actor &actor, Int2 player,
@@ -285,12 +327,25 @@ bool Rampage::PlayerStats::automatic(WeaponType type) const
     return Weapons[index].automatic && !singleFire.test(index);
 }
 
+int Rampage::ActorSystem::difficultyAmount(int amount) const
+{
+    // The retail ammo, repair, healing, kill-score and drop routines all use the same shifts.
+    // Its overlapping bit tests cancel on Easy and Hard. Apply the selected shift once.
+    return difficulty == 0 ? amount * 2 : difficulty == 2 ? amount / 2 : amount;
+}
+
+int Rampage::ActorSystem::dropAt(int cell) const
+{
+    const auto it = std::find_if(instances.begin(), instances.end(), [cell](const Actor &a) { return a.ammoDropCell == cell; });
+    return it == instances.end() ? -1 : static_cast<int>(it - instances.begin());
+}
+
 std::optional<Rampage::PickupNotice> Rampage::ActorSystem::takeItem(Pickup item, int floor)
 {
     // Retail 0d94 dispatches on the INF *ITEM number. Ammo rolls include both endpoints.
     const auto heal = [&](int amount, const char *text) -> std::optional<PickupNotice> {
         if (stats.health >= 100) return std::nullopt;
-        stats.health = std::min(100, stats.health + amount);
+        stats.health = std::min(100, stats.health + difficultyAmount(amount));
         stats.score += 50 * (floor - 1);
         return PickupNotice{text, 2};
     };
@@ -298,7 +353,7 @@ std::optional<Rampage::PickupNotice> Rampage::ActorSystem::takeItem(Pickup item,
         if (stats.armor == PlayerStats::MaxArmor) return std::nullopt;
         for (size_t i = 0; i < stats.armor.size(); ++i)
         {
-            stats.armor[i] = std::min(PlayerStats::MaxArmor[i], stats.armor[i] + amount);
+            stats.armor[i] = std::min(PlayerStats::MaxArmor[i], stats.armor[i] + difficultyAmount(amount));
         }
         stats.score += 50 * (floor - 1);
         return PickupNotice{text, 1};
@@ -314,19 +369,19 @@ std::optional<Rampage::PickupNotice> Rampage::ActorSystem::takeItem(Pickup item,
     switch (item)
     {
     case Pickup::Shells:
-        stats.ammo[PlayerStats::Shells] += 1 + random.next(5);
+        stats.ammo[PlayerStats::Shells] += difficultyAmount(1 + random.next(5));
         return PickupNotice{"SPAS SHELLS AQUIRED"};
     case Pickup::Bullets:
-        stats.ammo[PlayerStats::Bullets] += 10 + random.next(21);
+        stats.ammo[PlayerStats::Bullets] += difficultyAmount(10 + random.next(21));
         return PickupNotice{"AMMO AQUIRED"};
     case Pickup::Scatter:
-        stats.ammo[PlayerStats::Scatter] += 1 + random.next(4);
+        stats.ammo[PlayerStats::Scatter] += difficultyAmount(1 + random.next(4));
         return PickupNotice{"SCATTER GRENADES AQUIRED"};
     case Pickup::Concussion:
-        stats.ammo[PlayerStats::Concussion] += 1 + random.next(2);
+        stats.ammo[PlayerStats::Concussion] += difficultyAmount(1 + random.next(2));
         return PickupNotice{"CONCUSSION GRENADES AQUIRED"};
     case Pickup::HighExplosive:
-        stats.ammo[PlayerStats::HighExplosive] += 1 + random.next(2);
+        stats.ammo[PlayerStats::HighExplosive] += difficultyAmount(1 + random.next(2));
         return PickupNotice{"HIGH EXPLOSIVE GRENADES AQUIRED"};
     case Pickup::MedPack: return heal(25, "MED PACK AQUIRED");
     case Pickup::MedKit: return heal(10, "MED KIT AQUIRED");
@@ -380,19 +435,23 @@ void Rampage::ActorSystem::destroy(Actor &actor, bool contact, EncounterEvents &
     actor.animation.setStateIndex(Explosion);
     actor.waypoint.reset();
     actor.seesPlayer = false;
-    actor.elevation = seeker ? actor.elevation - (contact ? 30 : 37) : 5;
-    events.sounds.push_back(seeker ? 10 : 9);
+    if (seeker) actor.elevation -= contact ? 30 : 37;
+    else if (actor.type == ActorType::Skimmer) actor.elevation = 5;
+    else actor.elevation = actor.type == ActorType::Terminator ? -30 : actor.type == ActorType::Infiltrator ? -25 : 0;
+    events.sounds.push_back(actor.info().deathSound);
     if (contact)
     {
         hitPlayer(50);
     }
     else
     {
-        stats.score += seeker ? 50 : 25; // Retail 191c awards kills made by the player.
+        stats.score += difficultyAmount(actor.info().score);
+        ++stats.kills[static_cast<size_t>(actor.type)];
+        if (actor.type == ActorType::MetaNode) victoryTicks = 7;
     }
 }
 
-void Rampage::ActorSystem::moveEnemy(const Level &level, Actor &actor, Int2 player, int range, EncounterEvents &events)
+void Rampage::ActorSystem::moveEnemy(Level &level, Actor &actor, Int2 player, int range, EncounterEvents &events)
 {
     const bool seeker = actor.type == ActorType::Seeker;
     actor.firing = false;
@@ -410,7 +469,7 @@ void Rampage::ActorSystem::moveEnemy(const Level &level, Actor &actor, Int2 play
         {
             actor.waypoint.reset();
             actor.heading = bearing(actor.position, player);
-            advance(level, actor, actor.heading, 40);
+            advance(level, actor, actor.heading, 40, events);
             return;
         }
     }
@@ -437,12 +496,7 @@ void Rampage::ActorSystem::moveEnemy(const Level &level, Actor &actor, Int2 play
             return;
         }
         actor.firing = true;
-        events.sounds.push_back(8);
-        // 2ddc rolls 0..100 inclusive against the Skimmer's hit chance of 50.
-        if (random.next(101) <= 50)
-        {
-            hitPlayer(30 + random.next(20));
-        }
+        shoot(actor, events);
         const int roll = random.next();
         if (static_cast<int16_t>(roll) > 32000)
         {
@@ -466,13 +520,155 @@ void Rampage::ActorSystem::moveEnemy(const Level &level, Actor &actor, Int2 play
     const int desired = bearing(actor.position, *actor.waypoint);
     if (seeker || turnToward(actor, desired))
     {
-        advance(level, actor, seeker ? desired : actor.heading, seeker ? 40 : 80);
+        advance(level, actor, seeker ? desired : actor.heading, actor.info().speed, events);
     }
 }
 
-void Rampage::ActorSystem::step(const Level &level, const Camera &camera, EncounterEvents &events,
+void Rampage::ActorSystem::shoot(const Actor &actor, EncounterEvents &events)
+{
+    const auto &info = actor.info();
+    events.sounds.push_back(info.shotSound);
+    if (random.next(101) <= info.accuracy)
+        hitPlayer(info.minShot + random.next(info.maxShot - info.minShot));
+}
+
+void Rampage::ActorSystem::moveGroundEnemy(Level &level, Actor &actor, Int2 player, int range, EncounterEvents &events)
+{
+    const bool node = actor.type == ActorType::MetaNode;
+    if (actor.cooldown > 0 && (actor.seesPlayer || actor.pose == Actor::Attack)) --actor.cooldown;
+
+    // The CSM-101 sheds its disguise at half health, even if the same hit also knocks it down.
+    if (actor.type == ActorType::Infiltrator && actor.health < 50 && !actor.exposed && actor.pose != Actor::Reveal)
+    {
+        actor.pose = Actor::Reveal;
+        actor.frame = 0;
+        events.sounds.push_back(27);
+        return;
+    }
+    if (actor.pose == Actor::Reveal)
+    {
+        if (++actor.frame == 6)
+        {
+            actor.exposed = true;
+            actor.pose = Actor::Walk;
+            actor.frame = 2;
+        }
+        return;
+    }
+    if (actor.health < 0 && actor.pose != Actor::Down && actor.pose != Actor::Falling)
+    {
+        actor.pose = Actor::Falling;
+        actor.frame = 0;
+        events.sounds.push_back(actor.info().fallSound);
+        return;
+    }
+    switch (actor.pose)
+    {
+    case Actor::Falling:
+        if (++actor.frame == 2) actor.pose = Actor::Down;
+        return;
+    case Actor::Down:
+        return;
+    case Actor::Rising:
+        if (++actor.frame == 4) { actor.pose = Actor::Walk; actor.frame = 2; }
+        return;
+    case Actor::Crouch:
+    case Actor::Dodge:
+        if (actor.frame == 2)
+        {
+            actor.frame = actor.pose == Actor::Crouch ? 0 : 1;
+            return;
+        }
+        actor.pose = random.next(2) ? (actor.pose == Actor::Crouch ? Actor::Dodge : Actor::Crouch) : Actor::Walk;
+        actor.frame = 2;
+        return;
+    case Actor::Attack:
+    {
+        if (!actor.seesPlayer) actor.cooldown = 0;
+        if (actor.cooldown == 0)
+        {
+            if (actor.frame != (node ? 0 : 6))
+            {
+                if (--actor.frame == (node ? 3 : 8) && actor.seesPlayer) shoot(actor, events);
+            }
+            else
+            {
+                actor.pose = Actor::Walk;
+                actor.frame = node ? 0 : 2;
+                if (node) actor.cooldown = 10;
+                else
+                {
+                    const int roll = random.next();
+                    actor.cooldown = actor.info().burst + (roll & 31);
+                    if (roll & 0x200) actor.pose = Actor::Crouch;
+                }
+            }
+        }
+        else if (node)
+        {
+            if (++actor.frame > 5) { actor.frame = 3; shoot(actor, events); }
+        }
+        else
+        {
+            ++actor.frame;
+            if (actor.frame != 8 && random.next(2)) actor.frame = 9;
+            if (actor.frame == 8 || actor.frame > 9)
+            {
+                actor.frame = 8;
+                shoot(actor, events);
+            }
+        }
+        return;
+    }
+    default: break;
+    }
+
+    if (actor.waypoint && distance(actor.position, *actor.waypoint) <= 20)
+    {
+        actor.position = *actor.waypoint;
+        actor.waypoint.reset();
+    }
+    if (node) actor.frame = (actor.frame + 1) % 6;
+    else if (actor.frame != 2 || actor.waypoint) actor.frame = actor.frame == 10 ? 2 : actor.frame + 1;
+    if (!actor.waypoint && actor.seesPlayer && range <= 8 * Units)
+    {
+        actor.heading = bearing(actor.position, player);
+        if (actor.cooldown == 0 && actor.frame == (node ? 0 : 2))
+        {
+            actor.pose = Actor::Attack;
+            actor.frame = node ? 0 : 6;
+            actor.cooldown = actor.info().burst + random.next(8);
+        }
+        return;
+    }
+    if (!actor.waypoint) actor.waypoint = chooseWaypoint(level, actor, player, false);
+    if (actor.waypoint)
+    {
+        actor.heading = bearing(actor.position, *actor.waypoint);
+        if (!node && actor.frame == 2)
+        {
+            const int roll = random.next();
+            if (roll <= 300)
+            {
+                actor.pose = (roll & 1) ? Actor::Dodge : Actor::Crouch;
+                return;
+            }
+        }
+        advance(level, actor, actor.heading, actor.info().speed, events);
+    }
+}
+
+void Rampage::ActorSystem::step(Level &level, const Camera &camera, EncounterEvents &events,
                               bool freeLook, bool triggerHeld)
 {
+    if (victoryTicks >= 0)
+    {
+        if (victoryTicks > 0) --victoryTicks;
+        for (Actor &actor : instances)
+            if (actor.animation.currentStateIndex == Explosion) actor.animation.update(Tick);
+        ++ticks;
+        return;
+    }
     const Int2 player = playerPosition(camera);
     const Int2 cell = cellOf(player);
     if (cell != waypointOrigin || waypointWallRevision != level.wallRevision)
@@ -518,13 +714,27 @@ void Rampage::ActorSystem::step(const Level &level, const Camera &camera, Encoun
             actor.elevation = -18;
             continue;
         }
+        if (actor.regenTicks > 0 && --actor.regenTicks == 0)
+        {
+            actor.regenTicks = actor.info().regeneration;
+            if (actor.health < actor.maxHealth())
+            {
+                const int before = actor.health;
+                actor.health = std::min(actor.maxHealth(), before + 2);
+                if (before < 0 && actor.health >= 0)
+                {
+                    actor.pose = Actor::Rising;
+                    actor.frame = 2;
+                }
+            }
+        }
         actor.seesPlayer = range <= SightCells * Units && clearSight(level, cell, cellOf(actor.position));
         if (actor.seesPlayer)
         {
             contact = true;
             if (!actor.announced)
             {
-                events.sounds.push_back(actor.type == ActorType::Skimmer ? 41 : 42);
+                events.sounds.push_back(actor.info().alertSound);
                 actor.announced = true;
             }
         }
@@ -537,10 +747,12 @@ void Rampage::ActorSystem::step(const Level &level, const Camera &camera, Encoun
         {
             actor.active = true;
             actor.waypoint.reset();
+            if (actor.type >= ActorType::Terminator) actor.cooldown = actor.info().burst;
         }
         else
         {
-            moveEnemy(level, actor, player, range, events);
+            if (actor.type < ActorType::Terminator) moveEnemy(level, actor, player, range, events);
+            else moveGroundEnemy(level, actor, player, range, events);
         }
     }
     if (contact != (combatMusic != 0))
@@ -590,7 +802,7 @@ int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, b
         }
         const auto facing = view(actor, player);
         const Sprite &sprite = level.sprites[facing.sprite];
-        const int column = static_cast<int>(std::floor(sprite.width * 0.5 + diff.x * forward.y - diff.y * forward.x));
+        const int column = static_cast<int>(std::floor(sprite.width * 0.5 + (diff.x * forward.y - diff.y * forward.x) / facing.scale));
         if (column < 0 || column >= sprite.width)
         {
             continue;
@@ -598,8 +810,8 @@ int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, b
         const int u = facing.mirrored ? sprite.width - column - 1 : column;
         // Classic targeting checks the center column. Free look also tests the aimed elevation.
         const double eye = (camera.elevation + 0.5) * Units;
-        const int v = static_cast<int>(std::floor(sprite.height + actor.elevation -
-                                                  (eye + depth * std::tan(camera.pitch))));
+        const int v = static_cast<int>(std::floor(sprite.height + (facing.elevation -
+                                                  (eye + depth * std::tan(camera.pitch))) / facing.scale));
         const int first = freeLook ? v : 0, end = freeLook ? v + 1 : sprite.height;
         for (int y = std::max(0, first); y < std::min(sprite.height, end); ++y)
         {
@@ -616,7 +828,7 @@ int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, b
 
 void Rampage::ActorSystem::fire(const Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
 {
-    if (weapon.animation.currentStateIndex != EquippedWeapon::Ready || stats.health == 0) return;
+    if (weapon.animation.currentStateIndex != EquippedWeapon::Ready || stats.health == 0 || victoryTicks >= 0) return;
     if (!fireRound(level, camera, freeLook, events)) return;
     weapon.animation.setStateIndex(EquippedWeapon::Firing);
     weapon.animation.setNextStateIndex(weapon.info().reloadFrames > 0 ? EquippedWeapon::Reloading : EquippedWeapon::Ready);
@@ -634,29 +846,47 @@ bool Rampage::ActorSystem::fireRound(const Level &level, const Camera &camera, b
         return false;
     }
     if (!stats.cheats.unlimitedAmmo) ammo -= cost;
+    auto &accuracy = stats.accuracy[static_cast<size_t>(weapon.type)];
+    ++accuracy.shots;
     const auto &gun = weapon.info();
     events.sounds.push_back(ppc && stats.watts <= 100 ? 40 : gun.sound);
     const int index = aimedActor(level, camera, freeLook);
     if (index >= 0)
     {
-        Actor &target = instances[index];
-        // Retail damage routine 2aa3. Zero HP is still alive.
-        const int resistance = target.type == ActorType::Skimmer ? 20 : 15;
-        int low = gun.minDamage, high = gun.maxDamage;
-        if (weapon.type == WeaponType::M30)
-        {
-            constexpr int minima[] = {50, 75, 100}, maxima[] = {100, 150, 200};
-            low = minima[stats.grenade];
-            high = maxima[stats.grenade];
-        }
-        const int damage = ppc ? stats.watts : low + random.next(high - low + 1);
-        target.health -= std::max(0, damage - resistance);
-        target.waypoint.reset();
-        if (target.health < 0)
-        {
-            destroy(target, false, events);
-        }
+        ++accuracy.hits;
+        hitEnemy(level, instances[index], events);
     }
     if (weapon.type == WeaponType::M30) events.sounds.push_back(9);
     return true;
+}
+
+void Rampage::ActorSystem::hitEnemy(const Level &level, Actor &target, EncounterEvents &events)
+{
+    // Retail damage routine 2aa3. Zero HP is still alive.
+    if (target.type == ActorType::MetaNode && !(weapon.type == WeaponType::Vtec && stats.vtecParts.all())) return;
+    int low = weapon.info().minDamage, high = weapon.info().maxDamage;
+    if (weapon.type == WeaponType::M30)
+    {
+        constexpr int minima[] = {50, 75, 100}, maxima[] = {100, 150, 200};
+        low = minima[stats.grenade];
+        high = maxima[stats.grenade];
+    }
+    const int damage = weapon.type == WeaponType::Vtec ? stats.watts : low + random.next(high - low + 1);
+    target.health -= std::max(0, damage - target.info().resistance);
+    target.waypoint.reset();
+    if (damage >= target.info().resistance && target.pose == Actor::Attack) target.cooldown = 0;
+    if (target.health < 0 && !target.dropped)
+    {
+        target.dropped = true;
+        const Int2 pos = cellOf(target.position);
+        const int cell = pos.y * level.width + pos.x;
+        const int ammoItem = target.info().ammoDrop;
+        if (ammoItem && random.next(100) <= difficultyAmount(5 * level.number) && level.itemFlats[ammoItem] >= 0 &&
+            (level.walls[cell] == 0 || level.enemySpawnAt(cell)) && dropAt(cell) < 0)
+            target.ammoDropCell = cell;
+    }
+    if (target.health < target.info().deathThreshold)
+    {
+        destroy(target, false, events);
+    }
 }

@@ -197,7 +197,7 @@ void Rampage::GameplayHud::drawFullMap(const Level &level, const Camera &camera)
             {
             case 8:
                 // Simulated enemy spawns remain in MAP1. Draw their current positions below.
-                if ((word >> 8) == 0x80 && ((word & 255) == level.itemFlats[12] || (word & 255) == level.itemFlats[13])) break;
+                if (level.enemySpawnAt(y * w + x)) break;
                 [[fallthrough]];
             case 14: case 15: color = flatColors[word & 255]; break;
             case 10: color = 1; break;
@@ -207,6 +207,10 @@ void Rampage::GameplayHud::drawFullMap(const Level &level, const Camera &camera)
             }
             if (color != 0) pixels.set(w - x, y + 1, pal[color].toRGBA());
         }
+    for (const Actor &actor : level.actors.instances)
+        if (actor.ammoDropCell >= 0)
+            pixels.set(w - actor.ammoDropCell % w, 1 + actor.ammoDropCell / w,
+                       pal[flatColors[level.itemFlats[actor.info().ammoDrop]]].toRGBA());
     const int x = w - static_cast<int>(camera.x), y = static_cast<int>(camera.y) + 1;
     pixels.set(x, y, pal[14].toRGBA());
     constexpr int dx[] = {0, -1, -2, -2, -2, -2, -2, -1, 0, 1, 2, 2, 2, 2, 2, 1};
@@ -386,10 +390,12 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
             const Actor &target = actors.instances[view.target];
             if (view.health > 0)
             {
-                fill(pixels, 2, 72 - target.maxHealth(), 3, target.maxHealth(), pal[1]);
-                fill(pixels, 2, 72 - view.health, 3, view.health, pal[4]);
+                const int maximum = target.maxHealth() >> target.info().healthShift;
+                const int current = view.health >> target.info().healthShift;
+                fill(pixels, 2, 72 - maximum, 3, maximum, pal[1]);
+                fill(pixels, 2, 72 - current, 3, current, pal[4]);
             }
-            label(pixels, font, 9, 65, target.type == ActorType::Skimmer ? "Skimmer" : "Seeker", pal[4]);
+            label(pixels, font, 9, 65, target.info().name, pal[4]);
         }
         scanner.unlockTexels();
         lastScanner = view;

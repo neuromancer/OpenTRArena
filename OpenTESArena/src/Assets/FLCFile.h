@@ -33,16 +33,14 @@ private:
 	int height;
 
 	// Reads a palette chunk and writes out the results to the reference parameter.
-	static bool readPalette(const uint8_t *chunkData, Palette *dst);
+	static bool readPalette(const uint8_t *chunkData, int chunkSize, Palette *dst);
 
-	// Decodes a fullscreen FLC chunk by updating the initial frame indices and
-	// returning a complete frame.
-	Buffer2D<uint8_t> decodeFullFrame(const uint8_t *chunkData, int chunkSize,
+	// Decodes a fullscreen FLC chunk by updating the current frame indices.
+	bool decodeFullFrame(const uint8_t *chunkData, int chunkSize,
 		Buffer2D<uint8_t> &initialFrame);
 
-	// Decodes a delta FLC chunk by partially updating the initial frame indices and
-	// returning a complete frame.
-	Buffer2D<uint8_t> decodeDeltaFrame(const uint8_t *chunkData, int chunkSize,
+	// Decodes a delta FLC chunk by partially updating the current frame indices.
+	bool decodeDeltaFrame(const uint8_t *chunkData, int chunkSize,
 		Buffer2D<uint8_t> &initialFrame);
 public:
 	bool init(const char *filename);

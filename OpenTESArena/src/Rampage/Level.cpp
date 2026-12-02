@@ -194,16 +194,17 @@ namespace
         throw std::runtime_error("Cannot decode sprite " + name);
     }
 
-    void readActorAnimation(Rampage::Level &level, Rampage::ActorDefinition &def, const std::string &name,
-                            const char *stateName, bool loop, int singleFrame = -1)
+    int readActorAnimation(Rampage::Level &level, Rampage::ActorArt &def, const std::string &name,
+                           const char *stateName, bool loop, int expectedFrames = 0, int state = -1, int singleFrame = -1)
     {
         CFAFile cfa;
-        if (!cfa.init(name.c_str()) || singleFrame >= cfa.getImageCount())
+        if (!cfa.init(name.c_str()) || cfa.getImageCount() <= 0 || singleFrame >= cfa.getImageCount() ||
+            (expectedFrames > 0 && cfa.getImageCount() != expectedFrames))
         {
             throw std::runtime_error("Invalid actor animation " + name);
         }
         const int count = singleFrame < 0 ? cfa.getImageCount() : 1;
-        const int state = def.animation.addState(stateName, count * Rampage::ActorSystem::Tick, loop);
+        if (state < 0) state = def.animation.addState(stateName, count * Rampage::ActorSystem::Tick, loop);
         const int list = def.animation.addKeyframeList(state, false);
         const int w = cfa.getWidth(), h = cfa.getHeight();
         for (int i = 0; i < count; ++i)
@@ -217,6 +218,7 @@ namespace
             def.sprites.push_back(static_cast<int>(level.sprites.size()));
             level.sprites.push_back({w, h, std::vector<uint8_t>(pixels, pixels + w * h)});
         }
+        return state;
     }
 
     void readDefinitions(Rampage::Level &level)
@@ -325,7 +327,7 @@ namespace
         {
             std::replace(level.walls.begin(), level.walls.end(), uint16_t(0x8000 | accessCard), uint16_t(0));
         }
-        // G.EXE 16b6 matches MAP1 flats against INF items 12..18. Floor one uses the first two.
+        // G.EXE 16b6 matches MAP1 flats against INF items 12..18.
         for (int type = 0; type < static_cast<int>(level.actors.definitions.size()); ++type)
         {
             const int flat = itemFlats[12 + type];
@@ -333,28 +335,45 @@ namespace
             {
                 continue;
             }
-            if (flat + 1 >= static_cast<int>(flatNames.size()))
-            {
-                throw std::runtime_error("Missing enemy or explosion flat in " + level.info);
-            }
+            const auto enemy = static_cast<Rampage::ActorType>(type);
+            const bool node = enemy == Rampage::ActorType::MetaNode;
+            const bool humanoid = enemy >= Rampage::ActorType::Terminator && !node;
+            const bool infiltrator = enemy == Rampage::ActorType::Infiltrator;
             auto &def = level.actors.definitions[type];
             const int portrait = itemFlats[42 + type];
             if (portrait >= 0)
             {
                 def.targetPortrait = flatNames.at(portrait);
             }
-            def.animation.init("Live");
-            readActorAnimation(level, def, flatNames[flat], "Live", true);
-            if (def.animation.keyframeCount != (type == 0 ? 6 : 11))
-            {
-                throw std::runtime_error("Unexpected frame count in " + flatNames[flat]);
-            }
-            readActorAnimation(level, def, flatNames[flat + 1], "Explosion", false);
+            const auto walk = [&](Rampage::ActorArt &art, int first) {
+                art.animation.init("Live");
+                const int count = node || enemy == Rampage::ActorType::Skimmer ? 6 : 11;
+                const int state = readActorAnimation(level, art, flatNames.at(first), "Live", true, count);
+                for (int i = 1; humanoid && i < 5; ++i)
+                    readActorAnimation(level, art, flatNames.at(first + i), "Live", true, count, state);
+            };
+            const auto action = [&](Rampage::ActorArt &art, int index) {
+                art.actionState = readActorAnimation(level, art, flatNames.at(index), "Action", false, node ? 6 : 10);
+            };
+            walk(def, flat);
+            const int death = infiltrator ? 12 : humanoid ? 6 : node ? 2 : 1;
+            readActorAnimation(level, def, flatNames.at(flat + death), "Explosion", false);
             if (itemFlats[50] >= 0)
             {
-                readActorAnimation(level, def, flatNames.at(itemFlats[50]), "Debris", false, type);
+                readActorAnimation(level, def, flatNames.at(itemFlats[50]), "Debris", false, 0, -1, type);
             }
+            if (humanoid || node) action(def, flat + (node ? 1 : 5));
             def.animation.populateLinearizedIndices();
+            if (infiltrator)
+            {
+                auto &art = *(def.exposed = std::make_unique<Rampage::ActorArt>());
+                walk(art, flat + 6);
+                action(art, flat + 11);
+                art.animation.populateLinearizedIndices();
+            }
+            const int ammo = Rampage::Enemies[type].ammoDrop;
+            if (ammo && itemFlats[ammo] >= 0 && level.sprites[itemFlats[ammo]].pixels.empty())
+                level.sprites[itemFlats[ammo]] = readSprite(flatNames.at(itemFlats[ammo]));
         }
         const int tileCount = static_cast<int>(level.tiles.size());
         for (int y = 0; y < level.height; ++y)
@@ -383,11 +402,9 @@ namespace
                 {
                     throw std::runtime_error("MIF flat index outside " + level.info);
                 }
-                if ((level.walls[cell] >> 8) == 0x80 &&
-                    (static_cast<int>(index) == itemFlats[12] || static_cast<int>(index) == itemFlats[13]))
+                if (const auto enemy = level.enemySpawnAt(cell))
                 {
-                    const auto type = static_cast<int>(index) == itemFlats[12] ? Rampage::ActorType::Skimmer : Rampage::ActorType::Seeker;
-                    level.actors.spawn(type, x, y);
+                    level.actors.spawn(*enemy, x, y);
                     continue;
                 }
                 level.placements.push_back({x, y, static_cast<int>(index)});
@@ -486,6 +503,16 @@ Rampage::Pickup Rampage::Level::pickupAt(int cell) const
     if (isGun(item) || isVtecPart(item) || (item >= Pickup::Shells && item <= Pickup::HighExplosive) ||
         (item >= Pickup::MedPack && item <= Pickup::AccessCard)) return item;
     return Pickup::None;
+}
+
+std::optional<Rampage::ActorType> Rampage::Level::enemySpawnAt(int cell) const
+{
+    const uint16_t word = walls[cell];
+    if ((word >> 8) != 0x80) return std::nullopt;
+    const auto first = itemFlats.begin() + 12, end = first + Enemies.size();
+    const auto it = std::find(first, end, word & 255);
+    if (it == end) return std::nullopt;
+    return static_cast<ActorType>(it - first);
 }
 
 bool Rampage::Level::isDoor(int x, int y) const

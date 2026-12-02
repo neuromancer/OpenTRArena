@@ -2,6 +2,7 @@
 
 #include <array>
 #include <bitset>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,13 +20,38 @@ namespace Rampage
     enum class ActorType
     {
         Skimmer,
-        Seeker
+        Seeker, Terminator, Infiltrator, MetaBorg, MetaGuard, MetaNode
     };
 
-    struct ActorDefinition
+    // Retail actor records at DS:300c, in INF *ITEM 12..18 order.
+    struct EnemyInfo
+    {
+        const char *name;
+        int health, resistance, deathThreshold, score, healthShift;
+        int minShot, maxShot, accuracy, burst, regeneration, speed, ammoDrop;
+        int shotSound, fallSound, deathSound, alertSound;
+    };
+
+    inline constexpr std::array<EnemyInfo, 7> Enemies = {{
+        {"Skimmer",     25,  20,    0,   25, 0, 30, 50, 50,  3,  0, 80,  8,  8, -1,  9, 41},
+        {"Seeker",      50,  15,    0,   50, 0,  0,  0,  0,  0,  0, 40,  0, -1, -1, 10, 42},
+        {"Terminator", 100,  45,  -50,  100, 1, 30, 50, 45,  8, 20, 30,  7,  5, 12, 13, 43},
+        {"Infiltrator",100,  40,  -50,  250, 1, 30, 50, 40,  8, 20, 30,  8, 11, 12, 13, 44},
+        {"Meta-Borg",  150,  60,  -75,  500, 2, 30, 50, 55, 10, 15, 30, 10, 14, 15, 16, 45},
+        {"Meta-Guard", 200,  75, -100, 1000, 2, 40, 60, 65, 12, 10, 35, 11, 17, 18, 19, 46},
+        {"Meta-Node", 2000, 145,    0, 5000, 5, 35, 75, 75, 14,  5, 25,  0,  4, 10, 10, 47}
+    }};
+
+    struct ActorArt
     {
         EntityAnimationDefinition animation;
         std::vector<int> sprites; // Indexed by the animation's linearized keyframe.
+        int actionState = -1;
+    };
+
+    struct ActorDefinition : ActorArt
+    {
+        std::unique_ptr<ActorArt> exposed; // The CSM-101's second set of directional and action sprites.
         std::string targetPortrait;
     };
 
@@ -36,15 +62,22 @@ namespace Rampage
         std::optional<Int2> waypoint;
         int health, elevation, heading = 0, cooldown = 0, hoverPhase = 0, hoverPattern = 0;
         bool active = false, seesPlayer = false, announced = false, firing = false;
+        enum Pose { Walk, Attack, Reveal, Falling, Down, Rising, Crouch, Dodge };
+        Pose pose = Walk;
+        int frame = 2, regenTicks = 0, ammoDropCell = -1;
+        bool exposed = false, dropped = false;
         EntityAnimationInstance animation;
 
-        int maxHealth() const { return type == ActorType::Skimmer ? 25 : 50; }
+        const EnemyInfo &info() const { return Enemies[static_cast<size_t>(type)]; }
+        int maxHealth() const { return info().health; }
     };
 
     struct ActorView
     {
         int sprite;
         bool mirrored;
+        double scale;
+        int elevation;
     };
 
     struct EncounterEvents
@@ -117,6 +150,9 @@ namespace Rampage
         int health = 100, grenade = 0, watts = 100;
         std::bitset<Weapons.size()> singleFire; // Manual fire selected for a switchable automatic.
         int score = 0, accessThrough = 0;
+        struct Accuracy { unsigned shots = 0, hits = 0; };
+        std::array<Accuracy, Weapons.size()> accuracy{};
+        std::array<unsigned, Enemies.size()> kills{};
         std::bitset<Weapons.size()> weapons{1}; // Start with the Beretta.
         VtecParts vtecParts;
         struct Cheats { bool enabled = false, fullMap = false, unlimitedAmmo = false, noDamage = false; } cheats;
@@ -130,7 +166,7 @@ namespace Rampage
         // G.EXE advances actors once per two BIOS timer ticks in the default game loop.
         static constexpr double Tick = 2.0 * 65536.0 / 1193182.0;
         static constexpr int Units = 128;
-        std::array<ActorDefinition, 2> definitions;
+        std::vector<ActorDefinition> definitions = std::vector<ActorDefinition>(Enemies.size());
         std::vector<Actor> instances;
         using Defeated = std::bitset<100>; // Retail saves one bit per spawn on each floor.
         Defeated defeated;
@@ -138,15 +174,17 @@ namespace Rampage
         uint64_t ticks = 0;
         EquippedWeapon weapon;
         int combatMusic = 0;
+        int difficulty = 1, victoryTicks = -1;
         ArenaRandom random{static_cast<uint32_t>(Random().next()) | 1u}; // Retail seeds from the clock, always odd.
 
         void spawn(ActorType type, int x, int y);
         ActorView view(const Actor &actor, Int2 player) const;
         std::optional<PickupNotice> takeItem(Pickup item, int floor);
+        int dropAt(int cell) const;
         void selectWeapon(WeaponType type);
         bool occupiesCell(Int2 cell) const;
         int aimedActor(const Level &level, const Camera &camera, bool freeLook) const;
-        void step(const Level &level, const Camera &camera, EncounterEvents &events, bool freeLook, bool triggerHeld);
+        void step(Level &level, const Camera &camera, EncounterEvents &events, bool freeLook, bool triggerHeld);
         void fire(const Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
 
       private:
@@ -154,9 +192,13 @@ namespace Rampage
         Int2 waypointOrigin{-1, -1};
         uint64_t waypointWallRevision = 0;
 
-        void moveEnemy(const Level &level, Actor &actor, Int2 player, int distance, EncounterEvents &events);
+        void moveEnemy(Level &level, Actor &actor, Int2 player, int distance, EncounterEvents &events);
+        void moveGroundEnemy(Level &level, Actor &actor, Int2 player, int range, EncounterEvents &events);
         std::optional<Int2> chooseWaypoint(const Level &level, const Actor &actor, Int2 player, bool evade);
         void hitPlayer(int power);
+        void hitEnemy(const Level &level, Actor &target, EncounterEvents &events);
+        void shoot(const Actor &actor, EncounterEvents &events);
+        int difficultyAmount(int amount) const;
         void destroy(Actor &actor, bool contact, EncounterEvents &events);
         bool fireRound(const Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
     };
