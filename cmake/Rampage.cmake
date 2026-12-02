@@ -27,6 +27,7 @@ set(src OpenTESArena/src)
 add_executable(rampage
     ${src}/Rampage/Main.cpp
     ${src}/Rampage/Actors.cpp
+    ${src}/Rampage/GameplayHud.cpp
     ${src}/Rampage/Music.cpp
     ${src}/Rampage/Level.cpp
     ${src}/Rampage/LevelRenderer.cpp
@@ -51,6 +52,7 @@ endif()
 # The same renderer, camera, window and draw commands used by the original engine.
 set(render_sources
     Entities/EntityAnimationDefinition Entities/EntityAnimationInstance
+    Player/WeaponAnimation Player/WeaponAnimationUtils Assets/FontFile UI/FontDefinition UI/TextRenderUtils
     Rendering/Renderer Rendering/RendererUtils Rendering/Window Rendering/RenderBackend
     Rendering/RenderBuffer Rendering/RenderCamera Rendering/RenderDrawCall Rendering/RenderDrawCommand
     Rendering/RenderFrameSettings Rendering/RenderInitSettings Rendering/RenderMaterialUtils

@@ -29,6 +29,7 @@ namespace Rampage
     {
         std::string name, info;
         int number = 0, width = 0, height = 0, ceiling = -1;
+        int stairsUp = -1, stairsDown = -1;
         double startX = 0.0, startY = 0.0;
         std::vector<uint16_t> floors, walls;
         uint64_t wallRevision = 0;

@@ -7,6 +7,7 @@
 #include "../Entities/EntityAnimationInstance.h"
 #include "../Math/Random.h"
 #include "../Math/Vector2.h"
+#include "../Player/WeaponAnimation.h"
 
 namespace Rampage
 {
@@ -23,6 +24,7 @@ namespace Rampage
     {
         EntityAnimationDefinition animation;
         std::vector<int> sprites; // Indexed by the animation's linearized keyframe.
+        std::string targetPortrait;
     };
 
     struct Actor
@@ -33,6 +35,8 @@ namespace Rampage
         int health, elevation, heading = 0, cooldown = 0, hoverPhase = 0, hoverPattern = 0;
         bool active = false, seesPlayer = false, announced = false, firing = false;
         EntityAnimationInstance animation;
+
+        int maxHealth() const { return type == ActorType::Skimmer ? 25 : 50; }
     };
 
     struct ActorView
@@ -49,15 +53,24 @@ namespace Rampage
 
     struct ActorSystem
     {
+        enum WeaponState { Raising, Ready, Firing };
+        static constexpr std::array<int, 3> BerettaFrameCounts = {5, 1, 3};
         // G.EXE advances actors once per two BIOS timer ticks in the default game loop.
         static constexpr double Tick = 2.0 * 65536.0 / 1193182.0;
         static constexpr int Units = 128;
         std::array<ActorDefinition, 2> definitions;
         std::vector<Actor> instances;
-        int playerHealth = 100, ammunition = 643;
+        // Initial ammunition from the retail player record at DS:2956.
+        int playerHealth = 100, ammunition = 643, shells = 46, scatter = 14, concussion = 17, highExplosive = 34;
+        int score = 0;
+        uint64_t ticks = 0;
+        WeaponAnimationInstance weaponAnimation;
 
+        ActorSystem();
         void spawn(ActorType type, int x, int y);
         ActorView view(const Actor &actor, Int2 player) const;
+        int totalArmor() const;
+        int aimedActor(const Level &level, const Camera &camera, bool freeLook) const;
         void update(const Level &level, const Camera &player, double dt, EncounterEvents &events);
         void fire(const Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
 
@@ -69,7 +82,6 @@ namespace Rampage
         Int2 waypointOrigin{-1, -1};
         uint64_t waypointWallRevision = 0;
         double elapsed = 0.0;
-        int pistolCooldown = 0;
         bool inCombat = false;
 
         void step(const Level &level, Int2 player, EncounterEvents &events);

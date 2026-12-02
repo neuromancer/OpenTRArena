@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <numeric>
 
 #include "Scene.h"
 
@@ -151,6 +152,16 @@ namespace
                                             {0, 0, 0, 1, 3, 5, 6, 5, 3, 1, 0, 0, 0, 0, 0, 0}};
 } // namespace
 
+Rampage::ActorSystem::ActorSystem()
+{
+    for (const int count : BerettaFrameCounts)
+    {
+        weaponAnimation.addState(count * Tick);
+    }
+    weaponAnimation.setStateIndex(Raising);
+    weaponAnimation.setNextStateIndex(Ready);
+}
+
 void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
 {
     if (instances.size() >= 100)
@@ -161,7 +172,7 @@ void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
     Actor &actor = instances.emplace_back();
     actor.type = type;
     actor.position = cellCenter({x, y});
-    actor.health = skimmer ? 25 : 50;
+    actor.health = actor.maxHealth();
     actor.elevation = skimmer ? 60 : 0;
     const auto &def = definitions[static_cast<int>(type)].animation;
     for (int i = 0; i < def.stateCount; ++i)
@@ -224,6 +235,11 @@ std::optional<Int2> Rampage::ActorSystem::chooseWaypoint(const Level &level, con
     return best;
 }
 
+int Rampage::ActorSystem::totalArmor() const
+{
+    return std::accumulate(armor.begin(), armor.end(), 0);
+}
+
 void Rampage::ActorSystem::hitPlayer(int power)
 {
     // 405b first applies the hit location's protection and armor, then carries excess damage to health.
@@ -247,6 +263,10 @@ void Rampage::ActorSystem::destroy(Actor &actor, bool contact, EncounterEvents &
     if (contact)
     {
         hitPlayer(50);
+    }
+    else
+    {
+        score += seeker ? 50 : 25; // Retail 191c awards kills made by the player.
     }
 }
 
@@ -404,10 +424,8 @@ void Rampage::ActorSystem::step(const Level &level, Int2 player, EncounterEvents
         events.music = contact ? 1 + random.next(4) : 0;
         inCombat = contact;
     }
-    if (pistolCooldown > 0)
-    {
-        --pistolCooldown;
-    }
+    ++ticks;
+    weaponAnimation.update(Tick);
 }
 
 void Rampage::ActorSystem::update(const Level &level, const Camera &player, double dt, EncounterEvents &events)
@@ -420,26 +438,15 @@ void Rampage::ActorSystem::update(const Level &level, const Camera &player, doub
     }
 }
 
-void Rampage::ActorSystem::fire(const Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
+int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, bool freeLook) const
 {
-    if (pistolCooldown > 0 || playerHealth == 0)
-    {
-        return;
-    }
-    if (ammunition == 0)
-    {
-        events.sounds.push_back(39);
-        return;
-    }
-    --ammunition;
-    pistolCooldown = 3; // MUZBERTA.CFA, frames 0 through 2 before the next trigger pull.
-    events.sounds.push_back(0);
     const Int2 player = playerPosition(camera);
     const Double2 forward(std::cos(camera.angle), std::sin(camera.angle));
     double nearest = SightCells * Units;
-    Actor *target = nullptr;
-    for (Actor &actor : instances)
+    int target = -1;
+    for (int i = 0; i < static_cast<int>(instances.size()); ++i)
     {
+        const Actor &actor = instances[i];
         if (!actor.active || actor.animation.currentStateIndex != Live ||
             distance(actor.position, player) > SightCells * Units ||
             !clearSight(level, cellOf(player), cellOf(actor.position)))
@@ -469,20 +476,40 @@ void Rampage::ActorSystem::fire(const Level &level, const Camera &camera, bool f
             if (sprite.pixels[y * sprite.width + u] != 0)
             {
                 nearest = depth;
-                target = &actor;
+                target = i;
                 break;
             }
         }
     }
-    if (target)
+    return target;
+}
+
+void Rampage::ActorSystem::fire(const Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
+{
+    if (weaponAnimation.currentStateIndex != Ready || playerHealth == 0)
     {
+        return;
+    }
+    if (ammunition == 0)
+    {
+        events.sounds.push_back(39);
+        return;
+    }
+    --ammunition;
+    weaponAnimation.setStateIndex(Firing);
+    weaponAnimation.setNextStateIndex(Ready);
+    events.sounds.push_back(0);
+    const int index = aimedActor(level, camera, freeLook);
+    if (index >= 0)
+    {
+        Actor &target = instances[index];
         // Beretta record DS:35f1, damage routine 2aa3. Zero HP is still alive.
-        const int resistance = target->type == ActorType::Skimmer ? 20 : 15;
-        target->health -= 20 + random.next(31) - resistance;
-        target->waypoint.reset();
-        if (target->health < 0)
+        const int resistance = target.type == ActorType::Skimmer ? 20 : 15;
+        target.health -= 20 + random.next(31) - resistance;
+        target.waypoint.reset();
+        if (target.health < 0)
         {
-            destroy(*target, false, events);
+            destroy(target, false, events);
         }
     }
 }

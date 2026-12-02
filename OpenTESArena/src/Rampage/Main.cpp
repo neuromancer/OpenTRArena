@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "SDL.h"
+#include "GameplayHud.h"
 #include "LevelRenderer.h"
 #include "Music.h"
 #include "../Assets/IMGFile.h"
@@ -152,6 +153,7 @@ namespace
         std::optional<Level> level;
         uint64_t levelGeneration = 0;
         Camera camera{};
+        HudState hud;
         Screen screen = Screen::MainMenu, returnFromSetup = Screen::MainMenu, returnFromSlots = Screen::MainMenu;
         int difficulty = Normal;
         bool running = true, freeLook = false;
@@ -163,10 +165,13 @@ namespace
             ++levelGeneration;
             // Retail heading 0x80 has a positive X and zero Y forward component.
             camera = {level->startX, level->startY, 0.0};
+            hud = {};
             screen = Screen::Level;
             message.clear();
             audio.playMusic(explorationMusic(level->number), true);
+            // Prime enemy visibility while keeping the first weapon frame on screen.
             updateActors(ActorSystem::Tick);
+            level->actors.weaponAnimation.resetTime();
         }
 
         void back()
@@ -233,11 +238,23 @@ namespace
             }
         }
 
-        void updateActors(double dt)
+        void updateActors(double dt, bool walking = false)
         {
             if (screen != Screen::Level) return;
             EncounterEvents events;
+            const uint64_t before = level->actors.ticks;
             level->actors.update(*level, camera, dt, events);
+            hud.walking = walking;
+            if (walking)
+            {
+                hud.bobPhase = static_cast<int>((hud.bobPhase + level->actors.ticks - before) % 16);
+            }
+            const int target = level->actors.aimedActor(*level, camera, freeLook);
+            if (target >= 0 && target != hud.target)
+            {
+                events.sounds.push_back(23);
+            }
+            hud.target = target;
             playEncounter(events);
             if (level->actors.playerHealth == 0)
             {
@@ -358,6 +375,14 @@ namespace
             {
                 fire();
             }
+            else if (screen == Screen::Level && k == SDLK_m)
+            {
+                hud.showMap = !hud.showMap;
+            }
+            else if (screen == Screen::Level && k == SDLK_t)
+            {
+                hud.showTarget = !hud.showTarget;
+            }
             else if ((screen == Screen::Setup || screen == Screen::Slots) && k == SDLK_RETURN)
             {
                 back();
@@ -405,6 +430,7 @@ namespace
         Renderer renderer;
         ScopedUiTextureRef menuTexture;
         std::unique_ptr<LevelRenderer> scene;
+        std::unique_ptr<GameplayHud> hud;
         uint64_t levelGeneration = 0;
         std::optional<Screen> uploadedMenu;
         int uploadedDifficulty = -1;
@@ -486,12 +512,15 @@ namespace
                 if (!scene || levelGeneration != game.levelGeneration)
                 {
                     scene = std::make_unique<LevelRenderer>(renderer, *game.level);
+                    hud = std::make_unique<GameplayHud>(renderer, *game.level);
                     levelGeneration = game.levelGeneration;
                 }
                 const Camera &c = game.camera;
                 camera.init(Double3(c.x, 0.5, c.y), 90.0 - MathUtils::radToDeg(c.angle), MathUtils::radToDeg(c.pitch),
                             options.getGraphics_VerticalFOV(), window.getSceneViewAspectRatio(), 1.0);
-                scene->draw(*game.level, camera, c.angle);
+                UiDrawCommandList ui;
+                ui.addElements(hud->draw(*game.level, c, game.hud, window));
+                scene->draw(*game.level, camera, c.angle, ui);
                 return;
             }
 
@@ -654,8 +683,10 @@ namespace
                 const int sideways = keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A];
                 const double speed =
                     dt * (keys[SDL_SCANCODE_LSHIFT] ? 4.0 : 2.3) / std::max(1.0, std::hypot(forward, sideways));
+                const Double2 before(game.camera.x, game.camera.y);
                 moveCamera(*game.level, game.camera, forward * speed, sideways * speed);
-                game.updateActors(std::min(elapsed, 0.25));
+                const bool walking = before != Double2(game.camera.x, game.camera.y);
+                game.updateActors(std::min(elapsed, 0.25), walking);
                 syncMouse();
             }
 
@@ -693,6 +724,7 @@ namespace
     std::vector<uint32_t> checkOpening(Game &game, bool vulkan)
     {
         Display display(vulkan, true);
+        game.freeLook = display.modernInterface;
         game.screen = Screen::MainMenu;
         const auto menu = captureView(display, game);
         size_t menuMatches = 0;
@@ -709,9 +741,18 @@ namespace
         const SDL_Rect &button = MainButtons[NewGame].bounds;
         game.click(button.x + 1, button.y + 1);
         auto opening = captureView(display, game);
-        if (std::all_of(opening.begin(), opening.end(), [&](uint32_t color) { return color == opening.front(); }))
+        // These rows show only the 3D world, even with the retail HUD enabled.
+        const auto world = opening.begin() + 50 * ScreenWidth;
+        if (std::all_of(world, world + 40 * ScreenWidth, [&](uint32_t color) { return color == *world; }))
         {
             throw std::runtime_error("Opening view contains only one color");
+        }
+        const auto &palette = game.level->palette;
+        if (opening[180 * ScreenWidth + 4] != palette[2].toRGBA() ||
+            opening[180 * ScreenWidth + 8] != palette[1].toRGBA() ||
+            opening[147 * ScreenWidth + 283] != palette[14].toRGBA())
+        {
+            throw std::runtime_error("Opening HUD lacks the retail health, armor or map marker");
         }
 
         if (vulkan)
@@ -738,10 +779,14 @@ namespace
         {
             throw std::runtime_error("Ground Level enemy placements differ from the retail map");
         }
-        game.camera = {19.5, 36.5, std::numbers::pi};
+        game.camera = {19.5, 36.5, std::numbers::pi, -0.17};
         const Int2 spawn = seeker->position;
         game.updateActors(ActorSystem::Tick);
         const auto approaching = captureView(display, game);
+        if (game.hud.target != seeker - actors.begin() || approaching[160 * ScreenWidth + 254] != palette[4].toRGBA())
+        {
+            throw std::runtime_error("Aiming at the Seeker did not show its target health bar");
+        }
         seeker->active = false;
         const auto room = captureView(display, game);
         seeker->active = true;

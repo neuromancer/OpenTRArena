@@ -249,7 +249,7 @@ void Rampage::LevelRenderer::rebuild(const Level &level)
     wallRevision = level.wallRevision;
 }
 
-void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera, double angle)
+void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera, double angle, const UiDrawCommandList &ui)
 {
     if (wallRevision != level.wallRevision)
     {
@@ -309,5 +309,5 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     }
     RenderDrawCommandList commands;
     commands.addDrawCalls(visible);
-    renderer.submitFrame(commands, UiDrawCommandList(), camera, settings);
+    renderer.submitFrame(commands, ui, camera, settings);
 }

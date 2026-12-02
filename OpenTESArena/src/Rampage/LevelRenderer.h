@@ -8,6 +8,7 @@
 
 class Renderer;
 struct RenderCamera;
+struct UiDrawCommandList;
 
 namespace Rampage
 {
@@ -17,7 +18,7 @@ namespace Rampage
       public:
         LevelRenderer(Renderer &renderer, const Level &level);
         ~LevelRenderer();
-        void draw(const Level &level, const RenderCamera &camera, double angle);
+        void draw(const Level &level, const RenderCamera &camera, double angle, const UiDrawCommandList &ui);
 
       private:
         struct Object

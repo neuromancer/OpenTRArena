@@ -262,6 +262,11 @@ namespace
                         level.doorTypes.emplace(static_cast<int>(level.tiles.size()), type);
                     }
                 }
+                else if (word == "*LEVELUP" || word == "*LEVELDOWN")
+                {
+                    int &stairs = word == "*LEVELUP" ? level.stairsUp : level.stairsDown;
+                    stairs = static_cast<int>(level.tiles.size());
+                }
                 else if (word == "*ITEM" && section == "@FLATS")
                 {
                     int item;
@@ -319,6 +324,11 @@ namespace
                 throw std::runtime_error("Missing enemy or explosion flat in " + level.info);
             }
             auto &def = level.actors.definitions[type];
+            const int portrait = itemFlats[42 + type];
+            if (portrait >= 0)
+            {
+                def.targetPortrait = flatNames.at(portrait);
+            }
             def.animation.init("Live");
             readActorAnimation(level, def, flatNames[flat], "Live", true);
             if (def.animation.keyframeCount != (type == 0 ? 6 : 11))
