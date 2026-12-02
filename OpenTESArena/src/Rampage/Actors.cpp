@@ -164,7 +164,7 @@ Rampage::ActorSystem::ActorSystem()
 
 void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
 {
-    if (instances.size() >= 100)
+    if (instances.size() >= defeated.size())
     {
         return; // G.EXE 1722, 100 records of 28 bytes.
     }
@@ -180,6 +180,12 @@ void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
         actor.animation.addState(def.states[i].seconds, def.states[i].isLooping);
     }
     actor.animation.setStateIndex(Live);
+    if (defeated[instances.size() - 1])
+    {
+        // On re-entry G.EXE restores the defeated bit at the original spawn position.
+        actor.animation.setStateIndex(def.stateCount > Debris ? Debris : Explosion);
+        actor.animation.update(actor.animation.targetSeconds);
+    }
 }
 
 Rampage::ActorView Rampage::ActorSystem::view(const Actor &actor, Int2 player) const
@@ -235,9 +241,59 @@ std::optional<Int2> Rampage::ActorSystem::chooseWaypoint(const Level &level, con
     return best;
 }
 
-int Rampage::ActorSystem::totalArmor() const
+int Rampage::PlayerStats::totalArmor() const
 {
     return std::accumulate(armor.begin(), armor.end(), 0);
+}
+
+Rampage::PickupNotice Rampage::ActorSystem::takeItem(Pickup item, int floor)
+{
+    // Retail 0d94 dispatches on the INF *ITEM number. Ammo rolls include both endpoints.
+    const auto heal = [&](int amount, std::string_view text) -> PickupNotice {
+        if (stats.health >= 100) return {};
+        stats.health = std::min(100, stats.health + amount);
+        stats.score += 50 * (floor - 1);
+        return {text, 2};
+    };
+    const auto repair = [&](int amount, std::string_view text) -> PickupNotice {
+        if (stats.armor == PlayerStats::MaxArmor) return {};
+        for (size_t i = 0; i < stats.armor.size(); ++i)
+        {
+            stats.armor[i] = std::min(PlayerStats::MaxArmor[i], stats.armor[i] + amount);
+        }
+        stats.score += 50 * (floor - 1);
+        return {text, 1};
+    };
+    switch (item)
+    {
+    case Pickup::Shells:
+        stats.shells += 1 + random.next(5);
+        return {"SPAS SHELLS AQUIRED"};
+    case Pickup::Bullets:
+        stats.ammunition += 10 + random.next(21);
+        return {"AMMO AQUIRED"};
+    case Pickup::Scatter:
+        stats.scatter += 1 + random.next(4);
+        return {"SCATTER GRENADES AQUIRED"};
+    case Pickup::Concussion:
+        stats.concussion += 1 + random.next(2);
+        return {"CONCUSSION GRENADES AQUIRED"};
+    case Pickup::HighExplosive:
+        stats.highExplosive += 1 + random.next(2);
+        return {"HIGH EXPLOSIVE GRENADES AQUIRED"};
+    case Pickup::MedPack: return heal(25, "MED PACK AQUIRED");
+    case Pickup::MedKit: return heal(10, "MED KIT AQUIRED");
+    case Pickup::Stimstick: return heal(5, "STIMSTICK AQUIRED");
+    case Pickup::RepairPack: return repair(25, "REPAIR PACK AQUIRED");
+    case Pickup::RepairKit: return repair(10, "REPAIR KIT AQUIRED");
+    case Pickup::Quickfix: return repair(5, "QUICKFIX AQUIRED");
+    case Pickup::AccessCard:
+        stats.accessThrough = std::max(stats.accessThrough, floor);
+        stats.score += 100 * (floor - 1);
+        return {"ACCESS CARD", 4};
+    default:
+        return {};
+    }
 }
 
 bool Rampage::ActorSystem::occupiesCell(Int2 cell) const
@@ -255,13 +311,14 @@ void Rampage::ActorSystem::hitPlayer(int power)
     const int roll = random.next(32);
     const int part = static_cast<int>(std::lower_bound(std::begin(lastRoll), std::end(lastRoll), roll) - lastRoll);
     const int damage = std::max(0, power - protection[part]);
-    playerHealth = std::max(0, playerHealth - std::max(0, damage - armor[part]));
-    armor[part] = std::max(0, armor[part] - damage);
+    stats.health = std::max(0, stats.health - std::max(0, damage - stats.armor[part]));
+    stats.armor[part] = std::max(0, stats.armor[part] - damage);
 }
 
 void Rampage::ActorSystem::destroy(Actor &actor, bool contact, EncounterEvents &events)
 {
     const bool seeker = actor.type == ActorType::Seeker;
+    defeated.set(&actor - instances.data());
     actor.animation.setStateIndex(Explosion);
     actor.waypoint.reset();
     actor.seesPlayer = false;
@@ -273,7 +330,7 @@ void Rampage::ActorSystem::destroy(Actor &actor, bool contact, EncounterEvents &
     }
     else
     {
-        score += seeker ? 50 : 25; // Retail 191c awards kills made by the player.
+        stats.score += seeker ? 50 : 25; // Retail 191c awards kills made by the player.
     }
 }
 
@@ -466,8 +523,9 @@ int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, b
         }
         const int u = facing.mirrored ? sprite.width - column - 1 : column;
         // Classic targeting checks the center column. Free look also tests the aimed elevation.
-        const int v =
-            static_cast<int>(std::floor(sprite.height + actor.elevation - (64.0 + depth * std::tan(camera.pitch))));
+        const double eye = (camera.elevation + 0.5) * Units;
+        const int v = static_cast<int>(std::floor(sprite.height + actor.elevation -
+                                                  (eye + depth * std::tan(camera.pitch))));
         const int first = freeLook ? v : 0, end = freeLook ? v + 1 : sprite.height;
         for (int y = std::max(0, first); y < std::min(sprite.height, end); ++y)
         {
@@ -484,16 +542,16 @@ int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, b
 
 void Rampage::ActorSystem::fire(const Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
 {
-    if (weaponAnimation.currentStateIndex != Ready || playerHealth == 0)
+    if (weaponAnimation.currentStateIndex != Ready || stats.health == 0)
     {
         return;
     }
-    if (ammunition == 0)
+    if (stats.ammunition == 0)
     {
         events.sounds.push_back(39);
         return;
     }
-    --ammunition;
+    --stats.ammunition;
     weaponAnimation.setStateIndex(Firing);
     weaponAnimation.setNextStateIndex(Ready);
     events.sounds.push_back(0);

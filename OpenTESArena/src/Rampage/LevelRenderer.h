@@ -25,13 +25,14 @@ namespace Rampage
         {
             RenderDrawCall call;
             BoundingBox3D bounds;
+            int cell = -1; // MAP1 flat, cleared on pickup.
         };
         Renderer &renderer;
         std::vector<ScopedObjectTextureRef> textures;
         std::vector<RenderMaterialID> materials;
         std::vector<RenderMeshInstance> surfaceMeshes;
         std::array<std::array<RenderMeshInstance, Door::LastFrame + 1>, 4> doorMeshes;
-        std::unordered_map<int, RenderMaterialID> doorMaterials;
+        std::unordered_map<int, RenderMaterialID> cutoutMaterials;
         RenderMeshInstance billboard;
         std::vector<Object> objects;
         std::vector<Matrix4d> transforms;
@@ -46,6 +47,7 @@ namespace Rampage
         Double3 lastOrigin;
 
         void buildSurfaces(const Level &level);
+        RenderMaterialID cutoutMaterial(int tile);
         int drawDoors(const Level &level, const RenderCamera &camera);
     };
 } // namespace Rampage

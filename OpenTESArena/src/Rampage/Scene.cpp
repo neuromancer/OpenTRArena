@@ -10,34 +10,48 @@ void Rampage::turnCamera(Camera &camera, double yawDelta, double pitchDelta, dou
     camera.pitch = std::clamp(camera.pitch + pitchDelta, -pitchLimit, pitchLimit);
 }
 
-void Rampage::moveCamera(const Level &level, Camera &camera, double forward, double sideways)
+int Rampage::moveCamera(const Level &level, Camera &camera, double forward, double sideways)
 {
     constexpr double radius = 0.16;
-    const auto canStand = [&level](double x, double y) {
+    const double dx = std::cos(camera.angle), dy = std::sin(camera.angle);
+    // Retail fdcc rounds the heading to the nearest cardinal and checks that adjacent MAP1 cell.
+    const bool facingX = std::abs(dx) >= std::abs(dy);
+    const int aheadX = static_cast<int>(camera.x) + (facingX ? (dx > 0 ? 1 : -1) : 0);
+    const int aheadY = static_cast<int>(camera.y) + (facingX ? 0 : (dy > 0 ? 1 : -1));
+    int stairs = 0;
+    const auto canStand = [&](double x, double y) {
         for (double cy : {y - radius, y + radius})
         {
             for (double cx : {x - radius, x + radius})
             {
                 const int mx = static_cast<int>(std::floor(cx)), my = static_cast<int>(std::floor(cy));
-                if (level.blocksActor(mx, my))
+                if (level.blocksActor(mx, my, camera.elevation))
                 {
+                    if (forward > 0 && mx == aheadX && my == aheadY) stairs = level.stairDirection(mx, my);
                     return false;
                 }
             }
         }
         return true;
     };
-    const double dx = std::cos(camera.angle), dy = std::sin(camera.angle);
     const double x = camera.x + forward * dx - sideways * dy;
     const double y = camera.y + forward * dy + sideways * dx;
     if (canStand(x, camera.y))
     {
         camera.x = x;
     }
-    if (canStand(camera.x, y))
+    if (stairs == 0 && canStand(camera.x, y))
     {
         camera.y = y;
     }
+    const int cellX = static_cast<int>(camera.x), cellY = static_cast<int>(camera.y);
+    if (level.wallType(cellX, cellY) == ArenaVoxelType::Raised)
+    {
+        const auto box = level.platform(cellX, cellY);
+        camera.elevation = box.bottom <= camera.elevation + 0.60 ? box.top : 0.0;
+    }
+    else camera.elevation = 0.0;
+    return stairs;
 }
 
 std::optional<int> Rampage::openDoor(Level &level, const Camera &camera)
@@ -64,7 +78,7 @@ std::optional<int> Rampage::openDoor(Level &level, const Camera &camera)
                 return 31 + static_cast<int>(door.type);
             }
         }
-        else if (level.wallTexture(x, y) >= 0)
+        else if (level.wallTexture(x, y) >= 0 && level.blocksActor(x, y, camera.elevation))
         {
             break;
         }
@@ -77,7 +91,7 @@ void Rampage::Level::update(const Camera &player, double dt, EncounterEvents &ev
     using State = VoxelDoorAnimationStateType;
     const Int2 cell(static_cast<int>(player.x), static_cast<int>(player.y));
     elapsed += dt;
-    while (elapsed >= ActorSystem::Tick && actors.playerHealth > 0)
+    while (elapsed >= ActorSystem::Tick && actors.stats.health > 0)
     {
         elapsed -= ActorSystem::Tick;
         for (auto &[index, door] : doors)

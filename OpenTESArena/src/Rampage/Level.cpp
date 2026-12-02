@@ -67,7 +67,7 @@ namespace
         const int length = cells * 2;
         if (data.size() <= 2 || Bytes::getLE16(data.data()) != length)
         {
-            throw std::runtime_error("Invalid decoded length for opening MIF layer");
+            throw std::runtime_error("Invalid decoded length for MIF layer");
         }
         std::vector<uint8_t> bytes(length);
         if (!Compression::decodeType08(data.data() + 2, data.data() + data.size(), Span<uint8_t>(bytes.data(), length)))
@@ -82,7 +82,7 @@ namespace
         return words;
     }
 
-    void readMap(Rampage::Level &level)
+    void readMap(Rampage::Level &level, std::optional<int> requested)
     {
         const auto file = readFile("GAME.MIF");
         Data bytes(reinterpret_cast<const uint8_t *>(file.begin()), file.getCount());
@@ -92,15 +92,16 @@ namespace
             throw std::runtime_error("Missing or short GAME.MIF header");
         }
         const uint8_t *h = header.payload.data();
-        level.number = h[18] + 1;
+        level.number = requested.value_or(h[18] + 1);
         level.width = Bytes::getLE16(h + 21);
         level.height = Bytes::getLE16(h + 23);
         level.startX = Bytes::getLE16(h + 2) / 128.0;
         level.startY = Bytes::getLE16(h + 10) / 128.0;
-        if (level.width < 1 || level.height < 1 || level.width > 128 || level.height > 128 || level.number > h[19] ||
+        if (level.width < 1 || level.height < 1 || level.width > 128 || level.height > 128 ||
+            level.number < 1 || level.number > h[19] ||
             !level.contains(static_cast<int>(level.startX), static_cast<int>(level.startY)))
         {
-            throw std::runtime_error("Invalid opening level or spawn in GAME.MIF");
+            throw std::runtime_error("Invalid level or spawn in GAME.MIF");
         }
 
         // G.EXE reads six-byte LEVL headers and seeks over each preceding payload.
@@ -139,23 +140,24 @@ namespace
         }
         if (level.name.empty() || level.info.empty() || level.walls.empty() || level.floors.empty())
         {
-            throw std::runtime_error("Opening level lacks its name, INF or map layers");
+            throw std::runtime_error("Level lacks its name, INF or map layers");
         }
     }
 
-    void readTiles(const std::string &name, Rampage::Level &level)
+    void readTiles(const std::string &name, Rampage::Level &level, Rampage::Tile &scratch)
     {
         const auto data = readFile(name);
         const int tileBytes = Rampage::TileSize * Rampage::TileSize;
-        if (data.getCount() == 0 || data.getCount() % tileBytes != 0 ||
-            (name.ends_with(".IMG") && data.getCount() != tileBytes))
+        if (data.getCount() == 0 || (name.ends_with(".SET") && data.getCount() % tileBytes != 0))
         {
             throw std::runtime_error("Invalid surface texture " + name);
         }
         for (int pos = 0; pos < data.getCount(); pos += tileBytes)
         {
-            auto &tile = level.tiles.emplace_back();
-            std::memcpy(tile.data(), data.begin() + pos, tile.size());
+            // Retail f1ce reads 4096-byte blocks into one scratch tile. Two retail IMGs end mid-block.
+            const int count = std::min(tileBytes, data.getCount() - pos);
+            std::memcpy(scratch.data(), data.begin() + pos, count);
+            level.tiles.push_back(scratch);
         }
     }
 
@@ -188,7 +190,7 @@ namespace
                 return copy(dfa.getWidth(), dfa.getHeight(), dfa.getPixels(0));
             }
         }
-        throw std::runtime_error("Cannot decode opening-level sprite " + name);
+        throw std::runtime_error("Cannot decode sprite " + name);
     }
 
     void readActorAnimation(Rampage::Level &level, Rampage::ActorDefinition &def, const std::string &name,
@@ -233,7 +235,8 @@ namespace
         std::istringstream lines(text);
         std::string line, section;
         std::vector<std::string> flatNames;
-        std::array<int, 64> itemFlats;
+        Rampage::Tile scratch{};
+        auto &itemFlats = level.itemFlats;
         itemFlats.fill(-1);
         for (; std::getline(lines, line);)
         {
@@ -254,11 +257,23 @@ namespace
                 if (word == "*CEILING")
                 {
                     level.ceiling = static_cast<int>(level.tiles.size());
+                    int height, scale;
+                    if (tokens >> height && height > 32) level.ceilingUnits = height;
+                    if (tokens >> scale && scale >= 32) level.boxScale = scale;
                 }
                 else if (word == "*LEVELUP" || word == "*LEVELDOWN")
                 {
                     int &stairs = word == "*LEVELUP" ? level.stairsUp : level.stairsDown;
                     stairs = static_cast<int>(level.tiles.size());
+                }
+                else if (word == "*BOXSIDE" || word == "*BOXCAP")
+                {
+                    auto &textures = word == "*BOXSIDE" ? level.boxSides : level.boxCaps;
+                    int id;
+                    if (tokens >> id && id >= 0 && id < static_cast<int>(textures.size()))
+                    {
+                        textures[id] = static_cast<int>(level.tiles.size());
+                    }
                 }
                 else if (word == "*ITEM" && section == "@FLATS")
                 {
@@ -272,7 +287,7 @@ namespace
             }
             if (section == "@FLOORS" || section == "@WALLS")
             {
-                readTiles(word, level);
+                readTiles(word, level, scratch);
             }
             else if (section == "@FLATS")
             {
@@ -304,6 +319,11 @@ namespace
         }
 
         level.sprites.resize(flatNames.size());
+        const int accessCard = itemFlats[static_cast<int>(Rampage::Pickup::AccessCard)];
+        if (level.number <= level.actors.stats.accessThrough && accessCard >= 0)
+        {
+            std::replace(level.walls.begin(), level.walls.end(), uint16_t(0x8000 | accessCard), uint16_t(0));
+        }
         // G.EXE 16b6 matches MAP1 flats against INF items 12..18. Floor one uses the first two.
         for (int type = 0; type < static_cast<int>(level.actors.definitions.size()); ++type)
         {
@@ -335,17 +355,20 @@ namespace
             }
             def.animation.populateLinearizedIndices();
         }
+        const int tileCount = static_cast<int>(level.tiles.size());
         for (int y = 0; y < level.height; ++y)
         {
             for (int x = 0; x < level.width; ++x)
             {
                 const int cell = y * level.width + x;
                 const int wall = level.wallTexture(x, y);
-                if (wall >= static_cast<int>(level.tiles.size()) || (level.floors[cell] >> 8) >= level.tiles.size())
+                const auto type = level.wallType(x, y);
+                if (wall >= tileCount || (level.floors[cell] >> 8) >= tileCount ||
+                    (type == ArenaVoxelType::Raised && level.platform(x, y).cap >= tileCount))
                 {
                     throw std::runtime_error("MIF surface index outside " + level.info);
                 }
-                if (level.isDoor(x, y))
+                if (type == ArenaVoxelType::Door)
                 {
                     if (wall < 0) throw std::runtime_error("Missing door texture in " + level.info);
                     level.doors.try_emplace(cell, x, y, level.walls[cell]);
@@ -401,49 +424,116 @@ bool Rampage::Level::contains(int x, int y) const
     return x >= 0 && y >= 0 && x < width && y < height;
 }
 
+ArenaVoxelType Rampage::Level::wallType(int x, int y) const
+{
+    const uint16_t word = walls[y * width + x];
+    if (word == 0) return ArenaVoxelType::None;
+    if (!(word & 0x8000)) return (word >> 8) == (word & 0xFF) ? ArenaVoxelType::Wall : ArenaVoxelType::Raised;
+    switch (word >> 12)
+    {
+    case 9: return ArenaVoxelType::TransparentWall;
+    case 0xA: return ArenaVoxelType::Edge;
+    case 0xB: return ArenaVoxelType::Door;
+    case 0xD: return ArenaVoxelType::Diagonal;
+    default: return ArenaVoxelType::None; // Includes MAP1 flats.
+    }
+}
+
 int Rampage::Level::wallTexture(int x, int y) const
 {
     const uint16_t word = walls[y * width + x];
-    if (word == 0 || (word >> 12) == 8)
+    switch (wallType(x, y))
     {
-        return -1;
+    case ArenaVoxelType::None: return -1;
+    case ArenaVoxelType::Raised: return boxSides[word & 15];
+    case ArenaVoxelType::Wall: return (word & 0xFF) - 1;
+    default: return (word & 0x3F) - 1;
     }
-    if ((word >> 12) == 0xB)
-    {
-        return (word & 0x3F) - 1;
-    }
-    return (word & 0xFF) - 1;
+}
+
+Rampage::RaisedPlatform Rampage::Level::platform(int x, int y) const
+{
+    const uint16_t word = walls[y * width + x];
+    // Retail cedd uses the same raised-box fields as Arena. Default ceiling height is 100 units.
+    constexpr int heights[] = {0, 12, 25, 37, 50, 62, 75, 87};
+    constexpr int depths[] = {6, 13, 19, 25, 31, 38, 44, 50, 56, 63, 69, 75, 81, 88, 94, 100};
+    const int base = heights[(word >> 8) & 7] * boxScale / 256;
+    const int top = base + depths[(word >> 11) & 15] * boxScale / 256;
+    return {boxCaps[(word >> 4) & 15], base / 100.0, top / 100.0};
+}
+
+int Rampage::Level::stairDirection(int x, int y) const
+{
+    if (!contains(x, y) || wallType(x, y) != ArenaVoxelType::Wall) return 0;
+    const int tile = wallTexture(x, y);
+    if (tile == stairsDown) return 1;
+    if (tile == stairsUp) return -1;
+    return 0;
+}
+
+bool Rampage::Level::requiresAccessCard() const
+{
+    return number >= 4 && number <= 23; // Retail floor flags at DS:02c1.
+}
+
+Rampage::Pickup Rampage::Level::pickupAt(int cell) const
+{
+    const uint16_t word = walls[cell];
+    if ((word >> 8) != 0x80) return Pickup::None;
+    const auto it = std::find(itemFlats.begin(), itemFlats.end(), word & 0xFF);
+    return it == itemFlats.end() ? Pickup::None : static_cast<Pickup>(it - itemFlats.begin());
 }
 
 bool Rampage::Level::isDoor(int x, int y) const
 {
-    return contains(x, y) && (walls[y * width + x] >> 12) == 0xB;
+    return contains(x, y) && wallType(x, y) == ArenaVoxelType::Door;
 }
 
-bool Rampage::Level::blocksActor(int x, int y) const
+bool Rampage::Level::blocksActor(int x, int y, double elevation) const
 {
     if (!contains(x, y))
     {
         return true;
     }
     const int cell = y * width + x;
-    if (isDoor(x, y) ? doors.at(cell).stateType == VoxelDoorAnimationStateType::Closed : wallTexture(x, y) >= 0)
+    const uint16_t word = walls[cell];
+    switch (wallType(x, y))
     {
-        return true;
+    case ArenaVoxelType::Door:
+        if (doors.at(cell).stateType == VoxelDoorAnimationStateType::Closed) return true;
+        break;
+    case ArenaVoxelType::Raised:
+    {
+        // fbd5 checks headroom (60 units) and maximum step up (48 units).
+        const auto box = platform(x, y);
+        if (box.bottom <= elevation + 0.60 &&
+            (box.top + 0.60 >= ceilingUnits / 100.0 || box.top > elevation + 0.48)) return true;
+        break;
+    }
+    case ArenaVoxelType::Edge:
+        if (word & 0x100) return true;
+        break;
+    case ArenaVoxelType::TransparentWall:
+        if (!(word & 0x100)) return true;
+        break;
+    case ArenaVoxelType::None: break;
+    default: return true;
     }
     const int floorFlat = (floors[cell] & 0xFF) - 1;
     if (floorFlat >= 0 && floorFlat < static_cast<int>(solidFlats.size()) && solidFlats[floorFlat])
     {
         return true;
     }
-    const uint16_t word = walls[cell];
     return (word >> 12) == 8 && (word & 0xFF) < solidFlats.size() && solidFlats[word & 0xFF];
 }
 
-Rampage::Level Rampage::loadOpeningLevel()
+Rampage::Level Rampage::loadLevel(std::optional<int> number, const PlayerStats &stats,
+                                  const ActorSystem::Defeated &defeated)
 {
     Level level;
-    readMap(level);
+    level.actors.stats = stats;
+    level.actors.defeated = defeated;
+    readMap(level, number);
     readDefinitions(level);
     COLFile palette;
     if (!palette.init("BITENG.COL"))

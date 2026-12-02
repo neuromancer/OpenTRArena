@@ -2,11 +2,13 @@
 
 OpenTRArena is a native port of Bethesda’s *The Terminator: Rampage*. It uses OpenTESArena’s Vulkan and software renderers with the full retail game's maps, textures, sprites, and menus. **New Game** opens **Cyberdyne Ground Level**. [Upstream OpenTESArena](https://github.com/afritz1/OpenTESArena)
 
-The ground level has 49 Skimmers and 51 Seekers at their retail map locations. Skimmers turn to fire and change position. Seekers pursue you and explode on contact. Both can be destroyed with the starting Beretta. Later floors, their enemy types, additional weapons, and saved games are still in development.
+The ground level has 49 Skimmers and 51 Seekers at their retail map locations. Skimmers turn to fire and change position. Seekers pursue you and explode on contact. Both can be destroyed with the starting Beretta. Additional enemy types, weapons, the final objective, and saved games are still in development.
 
 The gameplay HUD shows the floor name, score, and ammunition at the upper left. The green **H** and blue **A** bars show health and armor. The lower-right map displays your position and heading. Aim at an enemy to see its identification, portrait, and remaining health.
 
 The first door straight ahead of the spawn swings inward. The ground level also has sliding doors. After you open a door, it stays open within two map cells and closes automatically when you move away.
+
+Walk over ammunition, medical supplies, and armor repairs to collect them. Face a stairwell or elevator and walk forward into it to change floors. The two ground-level exits are at map coordinates **(98, 60)** and **(39, 98)**. Sublevels 4 through 23 each require their own access card to descend. The HUD shows **ACCESS** once you have clearance. You keep your health, armor, ammunition, and score when you backtrack.
 
 ## Build and play
 
@@ -24,7 +26,7 @@ Pass a directory containing **GLOBAL.BSA** and **GAME.MIF** from the full game. 
 
 `--modern` enables Vulkan at window resolution and horizontal and vertical mouselook. The renderer prints the selected GPU at startup. Launch without the flag for the classic software view and keyboard turning.
 
-Both modes play the retail intro music at the main menu and the exploration theme on the first floor. Enemies that spot you trigger combat music. Menu buttons, doors, gunfire, and enemies use the retail sound effects. In **Setup**, click **Music On** or **Sound On** to mute or unmute each one, or click a volume step to set its level. The game saves these settings between sessions.
+Both modes play the retail intro music at the main menu and the exploration theme for each floor. Enemies that spot you trigger combat music. Menu buttons, pickups, doors, gunfire, and enemies use the retail sound effects. In **Setup**, click **Music On** or **Sound On** to mute or unmute each one, or click a volume step to set its level. The game saves these settings between sessions.
 
 | Action | Input |
 | --- | --- |
@@ -44,6 +46,6 @@ Both modes play the retail intro music at the main menu and the exploration them
 ./build/rampage --modern --check /path/to/retail-game
 ```
 
-The first command checks the menu, opening HUD, enemy placements, target identification, and passage through swinging and sliding doors. It uses SDL’s headless driver and also renders samples from each of the 14 retail FM cues and decodes all 77 sound effects without opening an audio device. The second command repeats the gameplay checks on Vulkan, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
+The first command checks the menu, HUD, enemies, doors, round trips between floors, and the first access-card gate. It uses SDL’s headless driver and also renders samples from each of the 14 retail FM cues and decodes all 77 sound effects without opening an audio device. The second command repeats the gameplay checks on Vulkan, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
 
 The fork's build rules live in `cmake/Rampage.cmake`, and its game-specific code lives in `OpenTESArena/src/Rampage`. The top-level build selects Rampage by default.

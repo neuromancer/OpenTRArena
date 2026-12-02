@@ -137,7 +137,7 @@ Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level)
                  {cfa.getXOffset(), cfa.getYOffset()}});
         }
     }
-    readouts = makeTexture(renderer, ScreenWidth, 47);
+    readouts = makeTexture(renderer, ScreenWidth, 60);
     vitals = makeTexture(renderer, 14, ScreenHeight - VitalsY);
     scanner = makeTexture(renderer, ScreenWidth - ScannerX, ScreenHeight - ScannerY);
 }
@@ -196,9 +196,11 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
 {
     const ActorSystem &actors = level.actors;
     const auto &pal = level.palette;
-    const std::array counts = {actors.score,   actors.ammunition, actors.shells,
-                               actors.scatter, actors.concussion, actors.highExplosive};
-    if (counts != lastReadouts)
+    const PlayerStats &stats = actors.stats;
+    const std::array counts = {stats.score, stats.ammunition, stats.shells,
+                               stats.scatter, stats.concussion, stats.highExplosive};
+    const bool access = level.requiresAccessCard() && stats.accessThrough >= level.number;
+    if (counts != lastReadouts || access != lastAccess || state.notice != lastNotice)
     {
         auto pixels = clearTexture(readouts);
         label(pixels, font, 5, 4, level.name, pal[4]);
@@ -208,11 +210,20 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
             label(pixels, font, 5, 10 + static_cast<int>(i) * 6, names[i] + std::to_string(counts[i]),
                   pal[i <= 1 ? 4 : 8]);
         }
+        if (access) label(pixels, font, 10, 52, "ACCESS", pal[4]);
+        if (!state.notice.text.empty())
+        {
+            // Retail 33a6 centers the message in a 43-character field starting at x=81.
+            const int x = 81 + 4 * ((43 - static_cast<int>(state.notice.text.size())) / 2);
+            label(pixels, font, x, 29, state.notice.text, pal[state.notice.color]);
+        }
         readouts.unlockTexels();
         lastReadouts = counts;
+        lastAccess = access;
+        lastNotice = state.notice;
     }
 
-    const Int2 heights(std::clamp((actors.playerHealth + 3) / 4, 0, 25), std::clamp(actors.totalArmor() / 32, 0, 25));
+    const Int2 heights(std::clamp((stats.health + 3) / 4, 0, 25), std::clamp(stats.totalArmor() / 32, 0, 25));
     if (heights != lastVitals)
     {
         auto pixels = clearTexture(vitals);

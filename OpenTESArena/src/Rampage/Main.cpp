@@ -151,17 +151,20 @@ namespace
         Frame setup = loadMenu("SETUP.MNU");
         Frame slots = loadMenu("LOADSAVE.MNU");
         std::optional<Level> level;
+        std::unordered_map<int, ActorSystem::Defeated> defeatedOnFloor;
         uint64_t levelGeneration = 0;
         Camera camera{};
         HudState hud;
         Screen screen = Screen::MainMenu, returnFromSetup = Screen::MainMenu, returnFromSlots = Screen::MainMenu;
         int difficulty = Normal;
-        bool running = true, freeLook = false;
+        bool running = true, freeLook = false, touchingStair = false;
         std::string message;
 
         void newGame()
         {
-            level = loadOpeningLevel();
+            level = loadLevel();
+            defeatedOnFloor.clear();
+            touchingStair = false;
             ++levelGeneration;
             // Retail heading 0x80 has a positive X and zero Y forward component.
             camera = {level->startX, level->startY, 0.0};
@@ -241,6 +244,11 @@ namespace
         void updateLevel(double dt, bool walking = false)
         {
             if (screen != Screen::Level) return;
+            if (!hud.notice.text.empty())
+            {
+                hud.noticeSeconds -= dt;
+                if (hud.noticeSeconds <= 0.0) hud.notice = {};
+            }
             EncounterEvents events;
             const uint64_t before = level->actors.ticks;
             level->update(camera, dt, events);
@@ -256,11 +264,59 @@ namespace
             }
             hud.target = target;
             playEncounter(events);
-            if (level->actors.playerHealth == 0)
+            if (level->actors.stats.health == 0)
             {
                 screen = Screen::MainMenu;
                 message = "You were killed. Select New Game to restart.";
                 audio.playMusic("INTRO.XFM", true);
+            }
+        }
+
+        void movePlayer(double forward, double sideways)
+        {
+            const int stairs = moveCamera(*level, camera, forward, sideways);
+            const bool wasTouching = touchingStair;
+            touchingStair = stairs != 0;
+            if (stairs != 0)
+            {
+                if (wasTouching) return;
+                if (stairs > 0 && level->requiresAccessCard() && level->actors.stats.accessThrough < level->number)
+                {
+                    hud.showNotice({"ACCESS CARD REQUIRED", 4});
+                    return;
+                }
+                const int destination = level->number + stairs;
+                if (destination < 1) return;
+                try
+                {
+                    Level next = loadLevel(destination, level->actors.stats, defeatedOnFloor[destination]);
+                    defeatedOnFloor[level->number] = level->actors.defeated;
+                    next.actors.weaponAnimation = level->actors.weaponAnimation;
+                    level = std::move(next);
+                }
+                catch (const std::runtime_error &error)
+                {
+                    std::cerr << "Could not load floor " << destination << ": " << error.what() << "\n";
+                    hud.showNotice({"COULD NOT LOAD FLOOR", 4});
+                    return;
+                }
+                ++levelGeneration;
+                camera.angle = std::remainder(camera.angle + std::numbers::pi, 2.0 * std::numbers::pi);
+                hud.target = -1;
+                hud.notice = {};
+                audio.playMusic(explorationMusic(destination), true);
+                return;
+            }
+
+            const int cell = static_cast<int>(camera.y) * level->width + static_cast<int>(camera.x);
+            const Pickup item = level->pickupAt(cell);
+            if (item == Pickup::None) return;
+            const auto notice = level->actors.takeItem(item, level->number);
+            if (!notice.text.empty())
+            {
+                level->walls[cell] = 0;
+                hud.showNotice(notice);
+                audio.playSoundOneShot(level->sounds[30]);
             }
         }
 
@@ -412,8 +468,8 @@ namespace
                 return base + " - " + message;
             }
             if (screen != Screen::Level) return base;
-            return base + " - " + level->name + " | Health " + std::to_string(level->actors.playerHealth) +
-                   " | Beretta " + std::to_string(level->actors.ammunition);
+            return base + " - " + level->name + " | Health " + std::to_string(level->actors.stats.health) +
+                   " | Beretta " + std::to_string(level->actors.stats.ammunition);
         }
     };
 
@@ -515,8 +571,8 @@ namespace
                     levelGeneration = game.levelGeneration;
                 }
                 const Camera &c = game.camera;
-                camera.init(Double3(c.x, 0.5, c.y), 90.0 - MathUtils::radToDeg(c.angle), MathUtils::radToDeg(c.pitch),
-                            options.getGraphics_VerticalFOV(), window.getSceneViewAspectRatio(), 1.0);
+                camera.init(Double3(c.x, c.elevation + 0.5, c.y), 90.0 - MathUtils::radToDeg(c.angle),
+                            MathUtils::radToDeg(c.pitch), options.getGraphics_VerticalFOV(), window.getSceneViewAspectRatio(), 1.0);
                 UiDrawCommandList ui;
                 ui.addElements(hud->draw(*game.level, c, game.hud, window));
                 scene->draw(*game.level, camera, c.angle, ui);
@@ -683,7 +739,7 @@ namespace
                 const double speed =
                     dt * (keys[SDL_SCANCODE_LSHIFT] ? 4.0 : 2.3) / std::max(1.0, std::hypot(forward, sideways));
                 const Double2 before(game.camera.x, game.camera.y);
-                moveCamera(*game.level, game.camera, forward * speed, sideways * speed);
+                game.movePlayer(forward * speed, sideways * speed);
                 const bool walking = before != Double2(game.camera.x, game.camera.y);
                 game.updateLevel(std::min(elapsed, 0.25), walking);
                 syncMouse();
@@ -765,6 +821,77 @@ namespace
         }
     }
 
+    void checkLevelInteractions(Game &game, Display &display)
+    {
+        const auto approach = [&](int x, int y, double angle) {
+            game.camera = {x + 0.5 - 0.7 * std::cos(angle), y + 0.5 - 0.7 * std::sin(angle), angle};
+            game.movePlayer(0, 0);
+        };
+        const auto cross = [&](int x, int y, double angle, int destination) {
+            approach(x, y, angle);
+            const Camera from = game.camera;
+            game.movePlayer(0.12, 0);
+            if (game.level->number != destination || game.camera.x != from.x || game.camera.y != from.y ||
+                std::cos(game.camera.angle - angle) > -0.999)
+            {
+                throw std::runtime_error("Stair did not reach the matching landing on floor " + std::to_string(destination));
+            }
+        };
+        constexpr double south = std::numbers::pi / 2, north = -south;
+        game.camera = {16.5, 29.95, south};
+        const int before = game.level->actors.stats.ammunition;
+        game.movePlayer(0.12, 0);
+        const int ammo = game.level->actors.stats.ammunition;
+        game.movePlayer(0, 0);
+        if (ammo < before + 10 || ammo > before + 30 || game.level->actors.stats.ammunition != ammo)
+        {
+            throw std::runtime_error("Ground Level ammunition pickup was missed or collected twice");
+        }
+
+        approach(98, 60, 0);
+        game.camera.angle = std::numbers::pi;
+        game.movePlayer(-0.12, 0);
+        if (game.level->number != 1) throw std::runtime_error("Backing into a stair changed floors");
+        cross(98, 60, 0, 2);
+        game.movePlayer(0.12, 0);
+        if (game.level->number != 2) throw std::runtime_error("Walking off the landing retriggered the stair");
+        cross(39, 98, south, 1);
+        cross(39, 98, south, 2);
+        cross(28, 59, south, 3);
+        cross(82, 9, north, 4);
+        approach(4, 43, south);
+        game.movePlayer(0.12, 0);
+        if (game.level->number != 4 || game.hud.notice.text != "ACCESS CARD REQUIRED")
+        {
+            throw std::runtime_error("Sublevel 4 allowed descent without its access card");
+        }
+        cross(82, 9, north, 3);
+        cross(82, 9, north, 4);
+        const int score = game.level->actors.stats.score;
+        const Camera cardView{52.8, 21.5, std::numbers::pi};
+        game.camera = cardView;
+        const auto withCard = captureView(display, game);
+        game.camera.x = 52.05;
+        game.movePlayer(0.12, 0);
+        game.camera = cardView;
+        const auto afterPickup = captureView(display, game);
+        if (game.level->actors.stats.score != score + 300 ||
+            std::equal(withCard.begin() + 70 * ScreenWidth, withCard.end(), afterPickup.begin() + 70 * ScreenWidth))
+        {
+            throw std::runtime_error("Sublevel 4 access card did not award points and disappear from the scene");
+        }
+        cross(4, 43, south, 5);
+        cross(4, 43, south, 4);
+        if (game.level->pickupAt(21 * game.level->width + 51) != Pickup::None ||
+            game.level->actors.stats.ammunition != ammo || game.level->actors.stats.score != score + 300)
+        {
+            throw std::runtime_error("Backtracking lost inventory or restored a cleared access card");
+        }
+        cross(82, 9, north, 3);
+        cross(28, 59, south, 2);
+        cross(98, 60, 0, 1);
+    }
+
     std::vector<uint32_t> checkOpening(Game &game, bool vulkan)
     {
         Display display(vulkan, true);
@@ -842,6 +969,7 @@ namespace
         }
         checkDoor(game, display, {19, 28}, ArenaDoorType::Swinging);
         checkDoor(game, display, {14, 34}, ArenaDoorType::Sliding);
+        checkLevelInteractions(game, display);
         return opening;
     }
 
@@ -868,7 +996,8 @@ namespace
                 throw std::runtime_error("Vulkan opening differs from the software renderer (" +
                                          std::to_string(percent) + "% match)");
             }
-            std::cout << "Vulkan menu, opening, doors and mouselook verified (" << percent << "% reference pixels match)\n";
+            std::cout << "Vulkan menu, opening, doors, stairs, pickups and mouselook verified (" << percent
+                      << "% reference pixels match)\n";
         }
     }
 
@@ -977,7 +1106,7 @@ int main(int argc, char **argv)
             {
                 std::cout << "Usage: rampage [--modern] [--check] [full-CD directory]\n"
                              "  --modern   Use Vulkan and capture the mouse for free look in the level.\n"
-                             "  --check    Verify the retail menu, opening level and audio, then exit.\n";
+                             "  --check    Verify the retail menu, gameplay, floor transitions and audio, then exit.\n";
                 return 0;
             }
             else if (path.empty() && !arg.starts_with("-"))

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include "../Entities/EntityAnimationInstance.h"
@@ -51,6 +53,29 @@ namespace Rampage
         int music = -1;          // Zero resumes exploration, 1..4 select a combat cue.
     };
 
+    enum class Pickup
+    {
+        None, Shells = 7, Bullets, Scatter, Concussion, HighExplosive,
+        MedPack = 19, RepairPack, MedKit, RepairKit, Stimstick, Quickfix, AccessCard
+    };
+
+    struct PickupNotice
+    {
+        std::string_view text;
+        int color = 14;
+        bool operator==(const PickupNotice &) const = default;
+    };
+
+    struct PlayerStats
+    {
+        // Initial values from the retail player record at DS:2956.
+        static constexpr std::array<int, 10> MaxArmor = {60, 85, 85, 120, 60, 60, 75, 75, 90, 90};
+        std::array<int, 10> armor = MaxArmor;
+        int health = 100, ammunition = 643, shells = 46, scatter = 14, concussion = 17, highExplosive = 34;
+        int score = 0, accessThrough = 0;
+        int totalArmor() const;
+    };
+
     struct ActorSystem
     {
         enum WeaponState { Raising, Ready, Firing };
@@ -60,16 +85,16 @@ namespace Rampage
         static constexpr int Units = 128;
         std::array<ActorDefinition, 2> definitions;
         std::vector<Actor> instances;
-        // Initial ammunition from the retail player record at DS:2956.
-        int playerHealth = 100, ammunition = 643, shells = 46, scatter = 14, concussion = 17, highExplosive = 34;
-        int score = 0;
+        using Defeated = std::bitset<100>; // Retail saves one bit per spawn on each floor.
+        Defeated defeated;
+        PlayerStats stats;
         uint64_t ticks = 0;
         WeaponAnimationInstance weaponAnimation;
 
         ActorSystem();
         void spawn(ActorType type, int x, int y);
         ActorView view(const Actor &actor, Int2 player) const;
-        int totalArmor() const;
+        PickupNotice takeItem(Pickup item, int floor);
         bool occupiesCell(Int2 cell) const;
         int aimedActor(const Level &level, const Camera &camera, bool freeLook) const;
         void step(const Level &level, const Camera &camera, EncounterEvents &events);
@@ -78,7 +103,6 @@ namespace Rampage
       private:
         ArenaRandom random{static_cast<uint32_t>(Random().next()) |
                            1u}; // Retail 70a4 seeds from the clock, always odd.
-        std::array<int, 10> armor = {60, 85, 85, 120, 60, 60, 75, 75, 90, 90};
         std::vector<Int2> waypoints;
         Int2 waypointOrigin{-1, -1};
         uint64_t waypointWallRevision = 0;

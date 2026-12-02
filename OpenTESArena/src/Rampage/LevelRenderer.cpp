@@ -51,31 +51,58 @@ namespace
 
     std::vector<std::vector<Quad>> makeSurfaces(const Level &level)
     {
-        std::vector<std::vector<Quad>> faces(level.tiles.size());
+        const int tileCount = static_cast<int>(level.tiles.size());
+        const double ceiling = level.ceilingUnits / 100.0;
+        std::vector<std::vector<Quad>> faces(2 * tileCount); // Opaque batches followed by alpha-tested batches.
+        const auto side = [&](int batch, double lx, double lz, double rx, double rz, double bottom, double top) {
+            faces[batch].push_back(
+                {Double3(lx, top, lz), Double3(rx, top, rz), Double3(rx, bottom, rz), Double3(lx, bottom, lz)});
+        };
         const auto wall = [&](int x, int y, double lx, double lz, double rx, double rz) {
-            if (level.contains(x, y))
+            if (!level.contains(x, y)) return;
+            const auto type = level.wallType(x, y);
+            const int tile = level.wallTexture(x, y);
+            if (tile < 0 || type == ArenaVoxelType::Door || type == ArenaVoxelType::Edge) return;
+            if (type == ArenaVoxelType::Raised)
             {
-                const int tile = level.wallTexture(x, y);
-                if (tile >= 0 && !level.isDoor(x, y))
-                {
-                    faces[tile].push_back(
-                        {Double3(lx, 1, lz), Double3(rx, 1, rz), Double3(rx, 0, rz), Double3(lx, 0, lz)});
-                }
+                const auto box = level.platform(x, y);
+                side(tileCount + tile, lx, lz, rx, rz, box.bottom, std::min(box.top, ceiling));
+            }
+            else
+            {
+                side(type == ArenaVoxelType::TransparentWall ? tileCount + tile : tile, lx, lz, rx, rz, 0, ceiling);
             }
         };
         for (int y = 0; y < level.height; ++y)
         {
             for (int x = 0; x < level.width; ++x)
             {
-                if (level.wallTexture(x, y) >= 0 && !level.isDoor(x, y))
-                {
-                    continue;
-                }
+                const auto type = level.wallType(x, y);
+                if (type == ArenaVoxelType::Wall || type == ArenaVoxelType::Diagonal) continue;
                 const int floor = level.floors[y * level.width + x] >> 8;
                 const double x1 = x + 1, z1 = y + 1;
-                faces[floor].push_back({Double3(x, 0, y), Double3(x1, 0, y), Double3(x1, 0, z1), Double3(x, 0, z1)});
-                faces[level.ceiling].push_back(
-                    {Double3(x, 1, y), Double3(x1, 1, y), Double3(x1, 1, z1), Double3(x, 1, z1)});
+                const auto horizontal = [&](int tile, double h) {
+                    faces[tile].push_back({Double3(x, h, y), Double3(x1, h, y), Double3(x1, h, z1), Double3(x, h, z1)});
+                };
+                if (type == ArenaVoxelType::Raised)
+                {
+                    const auto box = level.platform(x, y);
+                    if (box.bottom > 0) horizontal(box.cap, box.bottom);
+                    if (box.top < ceiling) horizontal(box.cap, box.top);
+                }
+                horizontal(floor, 0);
+                horizontal(level.ceiling, ceiling);
+                if (type == ArenaVoxelType::Edge)
+                {
+                    // DS:9742 gives the endpoints in north, east, south, west order.
+                    const uint16_t word = level.walls[y * level.width + x];
+                    const int dir = (word >> 6) & 3, tile = level.wallTexture(x, y);
+                    const double x0 = x, z0 = y;
+                    const Double2 corners[] = {{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}};
+                    const Double2 a = corners[dir], b = corners[(dir + 1) % 4];
+                    const double bottom = ((word >> 9) & 7) * 0.08;
+                    if (tile >= 0) side(tileCount + tile, a.x, a.y, b.x, b.y, bottom, bottom + ceiling);
+                }
                 wall(x + 1, y, x1, z1, x1, y);
                 wall(x - 1, y, x, y, x, z1);
                 wall(x, y + 1, x, z1, x1, z1);
@@ -97,6 +124,15 @@ namespace
         call.transformBufferID = buffer;
         call.transformIndex = index;
         return call;
+    }
+
+    RenderMaterialID makeMaterial(Renderer &renderer, int texture, bool flat, bool cutout)
+    {
+        RenderMaterialKey key;
+        key.init(flat ? VertexShaderType::Entity : VertexShaderType::Basic,
+                 cutout ? FragmentShaderType::AlphaTested : FragmentShaderType::Opaque, {&texture, 1},
+                 RenderLightingType::PerMesh, flat, true, true);
+        return checked(renderer.createMaterial(key));
     }
 
     void uploadDoorFrame(Renderer &renderer, RenderMeshInstance &mesh, ArenaDoorType type, int frame)
@@ -145,20 +181,13 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
         textures.emplace_back(id, renderer);
         return id;
     };
-    const auto makeMaterial = [&](int id, bool flat, bool cutout) {
-        RenderMaterialKey key;
-        key.init(flat ? VertexShaderType::Entity : VertexShaderType::Basic,
-                 cutout ? FragmentShaderType::AlphaTested : FragmentShaderType::Opaque, {&id, 1},
-                 RenderLightingType::PerMesh, flat, true, true);
-        return checked(renderer.createMaterial(key));
-    };
     const auto material = [&](int w, int h, Span<const uint8_t> pixels, bool flat) {
         const int id = texture(w, h, 1);
         if (!renderer.populateObjectTexture8Bit(id, pixels))
         {
             throw std::runtime_error("Could not upload a retail texture");
         }
-        return makeMaterial(id, flat, flat);
+        return makeMaterial(renderer, id, flat, flat);
     };
     for (const Tile &tile : level.tiles)
     {
@@ -170,12 +199,7 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
     }
     for (const auto &[cell, door] : level.doors)
     {
-        const int tile = level.wallTexture(door.x, door.z);
-        if (!doorMaterials.contains(tile))
-        {
-            materials.push_back(makeMaterial(textures[tile].get(), false, true));
-            doorMaterials.emplace(tile, materials.back());
-        }
+        cutoutMaterial(level.wallTexture(door.x, door.z));
         auto &frames = doorMeshes[static_cast<int>(door.type)];
         if (frames.front().positionBufferID < 0)
         {
@@ -253,12 +277,26 @@ Rampage::LevelRenderer::~LevelRenderer()
     renderer.freeUniformBuffer(settings.visibleLightsBufferID);
 }
 
+RenderMaterialID Rampage::LevelRenderer::cutoutMaterial(int tile)
+{
+    const auto [it, inserted] = cutoutMaterials.try_emplace(tile);
+    if (inserted)
+    {
+        it->second = makeMaterial(renderer, textures[tile].get(), false, true);
+        materials.push_back(it->second);
+    }
+    return it->second;
+}
+
 void Rampage::LevelRenderer::buildSurfaces(const Level &level)
 {
     const auto surfaces = makeSurfaces(level);
     for (size_t tile = 0; tile < surfaces.size(); ++tile)
     {
         const auto &faces = surfaces[tile];
+        if (faces.empty()) continue;
+        const int material = tile < level.tiles.size() ? materials[tile]
+                                                       : cutoutMaterial(static_cast<int>(tile - level.tiles.size()));
         // The engine software vertex shader handles up to 1024 triangles per draw.
         constexpr size_t quadsPerMesh = 256;
         for (size_t start = 0; start < faces.size(); start += quadsPerMesh)
@@ -285,7 +323,7 @@ void Rampage::LevelRenderer::buildSurfaces(const Level &level)
             }
             auto &mesh = surfaceMeshes.emplace_back();
             uploadMesh(renderer, mesh, positions, normals, uvs, indices);
-            objects.push_back({makeCall(mesh, materials[tile], fullBrightness, transformBuffer, 0), bounds});
+            objects.push_back({makeCall(mesh, material, fullBrightness, transformBuffer, 0), bounds});
         }
     }
     for (size_t i = 0; i < level.placements.size(); ++i)
@@ -296,8 +334,8 @@ void Rampage::LevelRenderer::buildSurfaces(const Level &level)
         BoundingBox3D bounds;
         bounds.init(Double3(p.x + 0.5, h * 0.5, p.y + 0.5), w, h, w);
         const int material = materials[level.tiles.size() + p.sprite];
-        objects.push_back(
-            {makeCall(billboard, material, fullBrightness, transformBuffer, static_cast<int>(1 + i)), bounds});
+        const auto call = makeCall(billboard, material, fullBrightness, transformBuffer, static_cast<int>(1 + i));
+        objects.push_back({call, bounds, p.y * level.width + p.x});
     }
 }
 
@@ -305,14 +343,18 @@ int Rampage::LevelRenderer::drawDoors(const Level &level, const RenderCamera &ca
 {
     int drawn = 0;
     const auto exposed = [&](int x, int z) {
-        return level.contains(x, z) && (level.wallTexture(x, z) < 0 || level.isDoor(x, z));
+        if (!level.contains(x, z)) return false;
+        const auto type = level.wallType(x, z);
+        return type == ArenaVoxelType::None || type == ArenaVoxelType::Door ||
+               type == ArenaVoxelType::Edge || type == ArenaVoxelType::Raised;
     };
     for (const auto &[cell, door] : level.doors)
     {
         const int x = door.x, z = door.z;
         const Double3 center(x + 0.5, 0.0, z + 0.5);
         BoundingBox3D bounds;
-        bounds.init(center + Double3(0, 0.5, 0), 1.0, 1.0, 1.0);
+        const double height = level.ceilingUnits / 100.0;
+        bounds.init(center + Double3(0, height * 0.5, 0), 1.0, height, 1.0);
         bool inside, outside;
         RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
         if (outside) continue;
@@ -321,13 +363,14 @@ int Rampage::LevelRenderer::drawDoors(const Level &level, const RenderCamera &ca
         faces.update(camera.worldPoint.x < x + 1, camera.worldPoint.z < z + 1,
                      exposed(x - 1, z), exposed(x, z - 1), exposed(x + 1, z), exposed(x, z + 1));
         const auto &mesh = doorMeshes[static_cast<int>(door.type)][door.frame()];
-        const auto material = doorMaterials.at(level.wallTexture(x, z));
+        const auto material = cutoutMaterials.at(level.wallTexture(x, z));
         for (int i = 0; i < faces.visibleFaceCount; ++i)
         {
             const Double3 normal = VoxelUtils::getNormal(faces.visibleFaces[i]);
             const Double3 along = normal.cross(Double3::UnitY);
             const Double3 hinge = center + (normal - along) * 0.5 - camera.floatingOriginPoint;
-            movingTransforms[drawn] = Matrix4d(Double4(along, 0), Double4::UnitY, Double4(-normal, 0), Double4(hinge, 1));
+            movingTransforms[drawn] = Matrix4d(Double4(along, 0), Double4(0, height, 0, 0),
+                                               Double4(-normal, 0), Double4(hinge, 1));
             visible.push_back(makeCall(mesh, material, fullBrightness, movingTransformBuffer, drawn++));
         }
     }
@@ -357,6 +400,7 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     visible.clear();
     for (const Object &object : objects)
     {
+        if (object.cell >= 0 && level.walls[object.cell] == 0) continue;
         bool inside, outside;
         RendererUtils::getBBoxVisibilityInFrustum(object.bounds, camera, &inside, &outside);
         if (!outside)

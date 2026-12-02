@@ -35,11 +35,20 @@ namespace Rampage
         int frame() const;
     };
 
+    struct RaisedPlatform
+    {
+        int cap;
+        double bottom, top;
+    };
+
     struct Level
     {
         std::string name, info;
         int number = 0, width = 0, height = 0, ceiling = -1;
         int stairsUp = -1, stairsDown = -1;
+        int ceilingUnits = 100, boxScale = 256;
+        std::array<int, 16> boxSides{}, boxCaps{};
+        std::array<int, 64> itemFlats;
         double startX = 0.0, startY = 0.0;
         std::vector<uint16_t> floors, walls;
         uint64_t wallRevision = 0;
@@ -53,14 +62,20 @@ namespace Rampage
         Palette palette;
 
         bool contains(int x, int y) const;
+        ArenaVoxelType wallType(int x, int y) const;
         int wallTexture(int x, int y) const;
+        RaisedPlatform platform(int x, int y) const;
+        int stairDirection(int x, int y) const;
+        bool requiresAccessCard() const;
+        Pickup pickupAt(int cell) const;
         bool isDoor(int x, int y) const;
-        bool blocksActor(int x, int y) const;
+        bool blocksActor(int x, int y, double elevation = 0.0) const;
         void update(const Camera &player, double dt, EncounterEvents &events);
 
       private:
         double elapsed = 0.0;
     };
 
-    Level loadOpeningLevel();
+    Level loadLevel(std::optional<int> number = std::nullopt, const PlayerStats &stats = {},
+                    const ActorSystem::Defeated &defeated = {});
 } // namespace Rampage

@@ -10,6 +10,14 @@ namespace Rampage
     {
         int target = -1, bobPhase = 0;
         bool showMap = true, showTarget = true, walking = false;
+        PickupNotice notice;
+        double noticeSeconds = 0.0;
+
+        void showNotice(PickupNotice value)
+        {
+            notice = value;
+            noticeSeconds = 10 * ActorSystem::Tick;
+        }
     };
 
     class GameplayHud
@@ -45,6 +53,8 @@ namespace Rampage
         std::array<std::vector<Picture>, 2> portraits;
         ScopedUiTextureRef readouts, vitals, scanner;
         std::optional<std::array<int, 6>> lastReadouts;
+        bool lastAccess = false;
+        PickupNotice lastNotice;
         std::optional<Int2> lastVitals;
         std::optional<ScannerView> lastScanner;
         std::vector<RenderElement2D> elements;
