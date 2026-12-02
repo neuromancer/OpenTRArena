@@ -44,6 +44,7 @@ jobs:
           mingw-w64-x86_64-toolchain
           unzip
           mingw-w64-x86_64-cmake
+          mingw-w64-x86_64-ninja
           mingw-w64-x86_64-SDL2
           mingw-w64-x86_64-libpng
           mingw-w64-x86_64-openal
@@ -70,7 +71,7 @@ jobs:
     - name: Configure CMake - MSYS2 (Windows)
       if: matrix.os == 'windows-latest'
       shell: msys2 {0}
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -G "MinGW Makefiles"
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -G Ninja
       
     - name: Build (Linux)
       if: matrix.os == 'ubuntu-latest'
