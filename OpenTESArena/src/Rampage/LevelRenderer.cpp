@@ -12,7 +12,6 @@
 #include "../Rendering/Renderer.h"
 #include "../Rendering/RendererUtils.h"
 #include "../UI/UiDrawCommand.h"
-#include "../Voxels/VoxelDoorVisibilityInstance.h"
 #include "../Voxels/VoxelUtils.h"
 #include "../World/MeshUtils.h"
 
@@ -235,7 +234,7 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
     constexpr double normals[12] = {};
     constexpr double uvs[] = {0, 0, 0, 1, 1, 1, 1, 0};
     uploadMesh(renderer, billboard, corners, normals, uvs, MeshUtils::DefaultQuadVertexIndices);
-    movingTransforms.resize(2 * level.actors.instances.size() + level.doors.size() * VoxelDoorVisibilityInstance::MAX_FACE_COUNT);
+    movingTransforms.resize(2 * level.actors.instances.size() + level.doors.size());
     if (!movingTransforms.empty())
     {
         movingTransformBuffer = checked(renderer.createUniformBufferMatrix4s(static_cast<int>(movingTransforms.size())));
@@ -342,37 +341,26 @@ void Rampage::LevelRenderer::buildSurfaces(const Level &level)
 int Rampage::LevelRenderer::drawDoors(const Level &level, const RenderCamera &camera)
 {
     int drawn = 0;
-    const auto exposed = [&](int x, int z) {
-        if (!level.contains(x, z)) return false;
-        const auto type = level.wallType(x, z);
-        return type == ArenaVoxelType::None || type == ArenaVoxelType::Door ||
-               type == ArenaVoxelType::Edge || type == ArenaVoxelType::Raised;
-    };
+    const double height = level.ceilingUnits / 100.0;
     for (const auto &[cell, door] : level.doors)
     {
         const int x = door.x, z = door.z;
         const Double3 center(x + 0.5, 0.0, z + 0.5);
+        const Double3 normal = VoxelUtils::getNormal(door.facing);
         BoundingBox3D bounds;
-        const double height = level.ceilingUnits / 100.0;
         bounds.init(center + Double3(0, height * 0.5, 0), 1.0, height, 1.0);
+        if (door.type == ArenaDoorType::Swinging) bounds.expandToInclude(center - normal);
         bool inside, outside;
         RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
         if (outside) continue;
 
-        VoxelDoorVisibilityInstance faces;
-        faces.update(camera.worldPoint.x < x + 1, camera.worldPoint.z < z + 1,
-                     exposed(x - 1, z), exposed(x, z - 1), exposed(x + 1, z), exposed(x, z + 1));
+        const Double3 along = normal.cross(Double3::UnitY);
+        const Double3 hinge = center - along * 0.5 - camera.floatingOriginPoint;
+        movingTransforms[drawn] = Matrix4d(Double4(along, 0), Double4(0, height, 0, 0),
+                                           Double4(-normal, 0), Double4(hinge, 1));
         const auto &mesh = doorMeshes[static_cast<int>(door.type)][door.frame()];
         const auto material = cutoutMaterials.at(level.wallTexture(x, z));
-        for (int i = 0; i < faces.visibleFaceCount; ++i)
-        {
-            const Double3 normal = VoxelUtils::getNormal(faces.visibleFaces[i]);
-            const Double3 along = normal.cross(Double3::UnitY);
-            const Double3 hinge = center + (normal - along) * 0.5 - camera.floatingOriginPoint;
-            movingTransforms[drawn] = Matrix4d(Double4(along, 0), Double4(0, height, 0, 0),
-                                               Double4(-normal, 0), Double4(hinge, 1));
-            visible.push_back(makeCall(mesh, material, fullBrightness, movingTransformBuffer, drawn++));
-        }
+        visible.push_back(makeCall(mesh, material, fullBrightness, movingTransformBuffer, drawn++));
     }
     return drawn;
 }

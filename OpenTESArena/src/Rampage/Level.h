@@ -10,6 +10,7 @@
 #include "../Assets/ArenaTypes.h"
 #include "../Utilities/Palette.h"
 #include "../Voxels/VoxelDoorAnimationInstance.h"
+#include "../Voxels/VoxelFacing.h"
 
 namespace Rampage
 {
@@ -27,11 +28,14 @@ namespace Rampage
         int x, y, sprite;
     };
 
+    struct Level;
+
     struct Door : VoxelDoorAnimationInstance
     {
         static constexpr int LastFrame = 7;
         ArenaDoorType type;
-        Door(int x, int z, uint16_t mapWord);
+        VoxelFacing2D facing;
+        Door(const Level &level, int x, int z);
         int frame() const;
     };
 

@@ -391,7 +391,7 @@ namespace
                 if (type == ArenaVoxelType::Door)
                 {
                     if (wall < 0) throw std::runtime_error("Missing door texture in " + level.info);
-                    level.doors.try_emplace(cell, x, y, level.walls[cell]);
+                    level.doors.try_emplace(cell, level, x, y);
                 }
                 if ((level.walls[cell] >> 12) != 8)
                 {
@@ -418,9 +418,23 @@ namespace
     }
 } // namespace
 
-Rampage::Door::Door(int x, int z, uint16_t mapWord)
+Rampage::Door::Door(const Level &level, int x, int z)
 {
+    // MAP1 encodes the motion. The jambs define the door plane, with room for the leaf to swing on its back side.
+    const auto isJamb = [&](int cx, int cz) {
+        if (!level.contains(cx, cz)) return true;
+        const auto voxel = level.wallType(cx, cz);
+        return voxel == ArenaVoxelType::Wall || voxel == ArenaVoxelType::TransparentWall || voxel == ArenaVoxelType::Diagonal;
+    };
+    const bool positiveX = isJamb(x + 1, z), positiveZ = isJamb(x, z + 1);
+    const int jambsX = isJamb(x - 1, z) + positiveX, jambsZ = isJamb(x, z - 1) + positiveZ;
+    if (jambsX >= jambsZ)
+        facing = positiveZ ? VoxelFacing2D::PositiveZ : VoxelFacing2D::NegativeZ;
+    else
+        facing = positiveX ? VoxelFacing2D::PositiveX : VoxelFacing2D::NegativeX;
+
     // G.EXE cddc reads motion from bits 6..7, closing from bit 8 and the frame from bits 9..11.
+    const uint16_t mapWord = level.walls[z * level.width + x];
     type = static_cast<ArenaDoorType>((mapWord >> 6) & 3);
     const int frame = (mapWord >> 9) & LastFrame;
     using State = VoxelDoorAnimationStateType;
