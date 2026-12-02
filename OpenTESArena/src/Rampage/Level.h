@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "../Utilities/Palette.h"
@@ -31,6 +32,8 @@ namespace Rampage
         std::vector<uint16_t> floors, walls;
         uint64_t wallRevision = 0;
         std::vector<Tile> tiles;
+        std::unordered_map<int, int> doorTypes; // Wall texture index to retail door type.
+        std::array<std::string, 256> sounds;
         std::vector<Sprite> sprites;
         std::vector<Placement> placements;
         Palette palette;

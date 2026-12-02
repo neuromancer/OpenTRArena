@@ -2,11 +2,31 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 find_package(SDL2 REQUIRED)
+find_package(OpenAL CONFIG QUIET PATH_SUFFIXES opt/openal-soft/lib/cmake/OpenAL)
+if(NOT TARGET OpenAL::OpenAL)
+    find_package(OpenAL REQUIRED)
+endif()
+
+# The retail score uses Miles XMIDI sequences and the game's own AdLib bank.
+include(FetchContent)
+set(WITH_EMBEDDED_BANKS OFF)
+foreach(core IN ITEMS DOSBOX NUKED OPAL JAVA ESFMU MAME)
+    set(USE_${core}_EMULATOR OFF)
+endforeach()
+set(USE_YMFM_EMULATOR ON)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+FetchContent_Declare(adlmidi
+    URL https://codeload.github.com/Wohlstand/libADLMIDI/tar.gz/99c5e03a5cf9b4fdf35b53efddb853c96320d50f
+    URL_HASH SHA256=c4c4a9c57d0e925ff4c2e8a8630e3cd4e99d60604300743b6764440cfbd1a773)
+FetchContent_MakeAvailable(adlmidi)
 
 add_subdirectory(components)
 set(src OpenTESArena/src)
 add_executable(rampage
     ${src}/Rampage/Main.cpp
+    ${src}/Rampage/Music.cpp
     ${src}/Rampage/Level.cpp
     ${src}/Rampage/LevelRenderer.cpp
     ${src}/Rampage/Scene.cpp
@@ -14,9 +34,17 @@ add_executable(rampage
     ${src}/Assets/DFAFile.cpp
     ${src}/Assets/Compression.cpp
     ${src}/Assets/IMGFile.cpp
-    ${src}/Assets/COLFile.cpp)
+    ${src}/Assets/COLFile.cpp
+    ${src}/Assets/VOCFile.cpp
+    ${src}/Audio/AudioManager.cpp)
 target_include_directories(rampage PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" ${SDL2_INCLUDE_DIR})
-target_link_libraries(rampage PRIVATE components ${SDL2_LIBRARY})
+target_link_libraries(rampage PRIVATE components ${SDL2_LIBRARY} ADLMIDI)
+if(TARGET OpenAL::OpenAL)
+    target_link_libraries(rampage PRIVATE OpenAL::OpenAL)
+else()
+    target_include_directories(rampage PRIVATE ${OPENAL_INCLUDE_DIR})
+    target_link_libraries(rampage PRIVATE ${OPENAL_LIBRARY})
+endif()
 
 # The same renderer, camera, window and draw commands used by the original engine.
 set(render_sources

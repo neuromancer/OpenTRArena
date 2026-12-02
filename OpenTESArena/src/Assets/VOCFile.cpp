@@ -1,4 +1,6 @@
 #include <cstdint>
+#include <cstring>
+#include <limits>
 #include <string>
 
 #include "VOCFile.h"
@@ -35,6 +37,10 @@ bool VOCFile::init(const char *filename)
 	}
 
 	const uint8_t *srcPtr = reinterpret_cast<const uint8_t*>(src.begin());
+	if (src.getCount() < 26 || std::memcmp(srcPtr, "Creative Voice File", 19) != 0)
+	{
+		return false;
+	}
 
 	// Read part of the .VOC header. Bytes 0 to 18 contain "Creative Voice File",
 	// and byte 19 prevents the whole file from being printed by accident.
@@ -49,7 +55,7 @@ bool VOCFile::init(const char *filename)
 		return false;
 	}
 
-	if (checksum != (~versionNumber + 0x1234))
+	if (headerSize < 26 || headerSize > src.getCount() || checksum != static_cast<uint16_t>(~versionNumber + 0x1234))
 	{
 		DebugLogError("Invalid checksum \"" + std::to_string(checksum) + "\".");
 		return false;
@@ -58,10 +64,11 @@ bool VOCFile::init(const char *filename)
 	// Set the default sample rate to 0. Assume that a .VOC file has the same sample rate
 	// for all of its sound data (error otherwise).
 	this->sampleRate = 0;
+	this->audioData.clear();
 
 	// Variables for repeating data (only for DRUMS.VOC).
 	std::vector<uint8_t> repeatData;
-	uint16_t repeatCount = 0;
+	int repeatCount = 0;
 	bool repeating = false;
 
 	// Read data blocks.
@@ -79,7 +86,15 @@ bool VOCFile::init(const char *filename)
 		}
 
 		// Three bytes for the block size (unsigned 24-bit integer).
+		if (src.getCount() - offset < blockHeaderSize)
+		{
+			return false;
+		}
 		const uint32_t blockSize = Bytes::getLE24(srcPtr + offset + 1);
+		if (blockSize > static_cast<uint32_t>(src.getCount() - offset - blockHeaderSize))
+		{
+			return false;
+		}
 
 		// Pointer to the beginning of the block's data (after the common header).
 		const uint8_t *blockData = srcPtr + offset + blockHeaderSize;
@@ -87,6 +102,10 @@ bool VOCFile::init(const char *filename)
 		if (blockType == BlockType::SoundData)
 		{
 			// Read 8-bit unsigned PCM data.
+			if (blockSize < 2)
+			{
+				return false;
+			}
 			const uint8_t frequencyDivisor = *blockData;
 			const uint8_t pcmCodec = *(blockData + 1);
 			const uint8_t *audioBegin = blockData + 2;
@@ -94,17 +113,11 @@ bool VOCFile::init(const char *filename)
 			const int sampleRate = 1000000 / (256 - frequencyDivisor);
 
 			constexpr int unsigned8BitPcmCodec = 0;
-			DebugAssert(pcmCodec == unsigned8BitPcmCodec);
-
-			if (this->sampleRate == 0)
+			if (pcmCodec != unsigned8BitPcmCodec || (this->sampleRate != 0 && this->sampleRate != sampleRate))
 			{
-				this->sampleRate = sampleRate;
+				return false;
 			}
-			else
-			{
-				// Any subsequent sample rates must match.
-				DebugAssert(this->sampleRate == sampleRate);
-			}
+			this->sampleRate = sampleRate;
 
 			if (repeating)
 			{
@@ -119,17 +132,22 @@ bool VOCFile::init(const char *filename)
 		{
 			// Only used with DRUMS.VOC.
 			// The sound blocks following this block should be repeated some number of times.
+			if (blockSize < 2 || repeating || Bytes::getLE16(blockData) == 0xFFFF)
+			{
+				return false;
+			}
 			repeatCount = Bytes::getLE16(blockData) + 1;
 			repeating = true;
-
-			// Don't handle the 0xFFFF special case (no .VOC repeats indefinitely in Arena).
-			DebugAssert(repeatCount != 0xFFFF);
 		}
 		else if (blockType == BlockType::RepeatEnd)
 		{
 			// Only used with DRUMS.VOC.
 			// An empty block like the terminator, tells when to stop repeating data blocks.
 			// Take the repeat vector and append it onto the audio vector "repeatCount" times.
+			if (!repeating || repeatData.size() > (std::numeric_limits<int>::max() - this->audioData.size()) / repeatCount)
+			{
+				return false;
+			}
 			for (int i = 0; i < repeatCount; i++)
 			{
 				this->audioData.insert(this->audioData.end(), repeatData.begin(), repeatData.end());
@@ -141,13 +159,13 @@ bool VOCFile::init(const char *filename)
 		}
 		else
 		{
-			DebugCrashFormat("Block type \"%d\" not implemented.", blockType);
+			return false;
 		}
 
 		offset += blockHeaderSize + blockSize;
 	}
 
-	return true;
+	return !repeating && !this->audioData.empty();
 }
 
 int VOCFile::getSampleRate() const

@@ -227,6 +227,14 @@ namespace
                 {
                     level.ceiling = static_cast<int>(level.tiles.size());
                 }
+                else if (word == "*DOOR" && section == "@WALLS")
+                {
+                    int type;
+                    if (tokens >> type && type >= 0 && type < 4)
+                    {
+                        level.doorTypes.emplace(static_cast<int>(level.tiles.size()), type);
+                    }
+                }
                 continue;
             }
             if (section == "@FLOORS" || section == "@WALLS")
@@ -236,6 +244,14 @@ namespace
             else if (section == "@FLATS")
             {
                 flatNames.emplace_back(word.front() == '-' ? word.substr(1) : word);
+            }
+            else if (section == "@SOUND")
+            {
+                int id;
+                if (tokens >> id && id >= 0 && id < static_cast<int>(level.sounds.size()))
+                {
+                    level.sounds[id] = word;
+                }
             }
         }
         if (level.ceiling < 0 || level.ceiling >= static_cast<int>(level.tiles.size()))

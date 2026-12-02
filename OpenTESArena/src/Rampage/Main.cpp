@@ -11,7 +11,10 @@
 
 #include "SDL.h"
 #include "LevelRenderer.h"
+#include "Music.h"
 #include "../Assets/IMGFile.h"
+#include "../Assets/VOCFile.h"
+#include "../Audio/AudioManager.h"
 #include "../Game/Options.h"
 #include "../Rendering/RenderBackendType.h"
 #include "../Rendering/RenderCamera.h"
@@ -54,6 +57,68 @@ namespace
         return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     }
 
+    // Setup control records and Miles volume table from the retail executable.
+    constexpr int VolumeSteps[] = {13, 25, 38, 51, 64, 76, 89, 102, 114, 120};
+    constexpr double DefaultMusicVolume = 89.0 / 127.0, DefaultSoundVolume = 120.0 / 127.0;
+    struct VolumeControl
+    {
+        int toggleY, stepsY;
+        double volume;
+        bool enabled = true;
+
+        double gain() const { return enabled ? volume : 0.0; }
+
+        void load(double gain)
+        {
+            enabled = gain > 0.0;
+            if (enabled)
+            {
+                volume = gain;
+            }
+        }
+
+        bool click(int x, int y)
+        {
+            if (inside(x, y, {11, toggleY - 2, 67, 9}))
+            {
+                enabled = !enabled;
+                return true;
+            }
+            for (int i = 0; i < std::size(VolumeSteps); ++i)
+            {
+                if (inside(x, y, {85 + 12 * i, stepsY - 1, 8, 7}))
+                {
+                    volume = VolumeSteps[i] / 127.0;
+                    enabled = true;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void draw(Span2D<uint32_t> pixels) const
+        {
+            const auto light = [&](int x, int y) {
+                for (int dy = 0; dy < 5; ++dy)
+                {
+                    for (int dx = 0; dx < 6; ++dx)
+                    {
+                        const uint8_t blue = Color::fromRGBA(pixels.get(x + dx, y + dy)).b;
+                        pixels.set(x + dx, y + dy, Color(blue, blue, 255).toRGBA());
+                    }
+                }
+            };
+            if (enabled)
+            {
+                light(13, toggleY);
+                for (int i = 0; i < std::size(VolumeSteps) && VolumeSteps[i] <= std::lround(127.0 * volume); ++i)
+                {
+                    light(86 + 12 * i, stepsY);
+                }
+            }
+        }
+    };
+
     enum MainAction
     {
         NewGame,
@@ -77,6 +142,9 @@ namespace
 
     struct Game
     {
+        AudioManager audio;
+        VolumeControl music{159, 179, DefaultMusicVolume}, sound{169, 190, DefaultSoundVolume};
+        int volumeRevision = 0;
         Frame menu = loadMenu("MAINMENU.MNU");
         Frame setup = loadMenu("SETUP.MNU");
         Frame slots = loadMenu("LOADSAVE.MNU");
@@ -95,10 +163,12 @@ namespace
             // Retail heading 0x80 has a positive X and zero Y forward component.
             camera = {level->startX, level->startY, 0.0};
             screen = Screen::Level;
+            audio.playMusic(explorationMusic(level->number), true);
         }
 
         void back()
         {
+            audio.playSoundOneShot("CLICK.VOC");
             if (screen == Screen::Slots)
             {
                 screen = returnFromSlots;
@@ -121,6 +191,7 @@ namespace
 
         void activate(MainAction action)
         {
+            audio.playSoundOneShot("CLICK.VOC");
             switch (action)
             {
             case NewGame:
@@ -142,6 +213,15 @@ namespace
             case Hard:
                 difficulty = action;
                 break;
+            }
+        }
+
+        void useDoor()
+        {
+            const std::string effect = openDoor(*level, camera);
+            if (!effect.empty())
+            {
+                audio.playSoundOneShot(effect);
             }
         }
 
@@ -171,8 +251,16 @@ namespace
                 }
                 else if (inside(x, y, {2, 3, 72, 20}))
                 {
+                    audio.playSoundOneShot("CLICK.VOC");
                     returnFromSlots = screen;
                     screen = Screen::Slots;
+                }
+                else if (music.click(x, y) || sound.click(x, y))
+                {
+                    ++volumeRevision;
+                    audio.setMusicVolume(music.gain());
+                    audio.setSoundVolume(sound.gain());
+                    audio.playSoundOneShot("CLICK.VOC");
                 }
                 else
                 {
@@ -192,7 +280,7 @@ namespace
             }
             else
             {
-                openDoor(*level, camera);
+                useDoor();
             }
         }
 
@@ -224,7 +312,7 @@ namespace
             }
             else if (screen == Screen::Level && (k == SDLK_e || k == SDLK_SPACE))
             {
-                openDoor(*level, camera);
+                useDoor();
             }
             else if ((screen == Screen::Setup || screen == Screen::Slots) && k == SDLK_RETURN)
             {
@@ -274,7 +362,9 @@ namespace
         uint64_t levelGeneration = 0;
         std::optional<Screen> uploadedMenu;
         int uploadedDifficulty = -1;
+        int uploadedVolumeRevision = -1;
         Options options;
+        bool modernInterface;
 
         Display(bool modern, bool checking)
         {
@@ -285,22 +375,20 @@ namespace
             options.setGraphics_ModernInterface(false);
             options.setGraphics_ResolutionScale(1.0);
             options.setGraphics_VerticalFOV(MathUtils::radToDeg(2.0 * std::atan(0.5)));
+            options.setAudio_MusicVolume(DefaultMusicVolume);
+            options.setAudio_SoundVolume(DefaultSoundVolume);
             options.setInput_HorizontalSensitivity(2.5);
             options.setInput_VerticalSensitivity(2.5);
             options.setInput_InvertVerticalAxis(false);
             options.setInput_CameraPitchLimit(85.0);
             options.useCurrentSettingsAsDefaults();
+            options.setChangesDirectory((root / "options").string() + "/");
             if (!checking && fs::exists(root / "options" / Options::CHANGES_FILENAME))
             {
-                options.setChangesDirectory((root / "options").string() + "/");
                 options.loadChanges();
             }
-            if (modern)
-            {
-                options.setGraphics_ModernInterface(true);
-                options.setGraphics_GraphicsAPI(static_cast<int>(RenderBackendType::Vulkan));
-            }
-            const auto backend = static_cast<RenderBackendType>(options.getGraphics_GraphicsAPI());
+            modernInterface = modern || options.getGraphics_ModernInterface();
+            const auto backend = modern ? RenderBackendType::Vulkan : static_cast<RenderBackendType>(options.getGraphics_GraphicsAPI());
             const bool vulkan = backend == RenderBackendType::Vulkan;
 #ifndef HAVE_VULKAN
             if (vulkan)
@@ -317,7 +405,7 @@ namespace
             }
             window.setTitle("The Terminator: Rampage");
             const auto resolution = [this, vulkan]() {
-                if (vulkan || options.getGraphics_ModernInterface())
+                if (vulkan || modernInterface)
                 {
                     return options.getGraphics_ResolutionScale();
                 }
@@ -361,7 +449,7 @@ namespace
                 return;
             }
 
-            if (uploadedMenu != game.screen || uploadedDifficulty != game.difficulty)
+            if (uploadedMenu != game.screen || uploadedDifficulty != game.difficulty || uploadedVolumeRevision != game.volumeRevision)
             {
                 auto texture = menuTexture.lockTexels();
                 if (!texture.isValid())
@@ -386,9 +474,15 @@ namespace
                         pixels.set(r.x + r.w - 1, y, color);
                     }
                 }
+                else if (game.screen == Screen::Setup)
+                {
+                    game.music.draw(pixels);
+                    game.sound.draw(pixels);
+                }
                 menuTexture.unlockTexels();
                 uploadedMenu = game.screen;
                 uploadedDifficulty = game.difficulty;
+                uploadedVolumeRevision = game.volumeRevision;
             }
             RenderElement2D element(menuTexture.get(), window.getLetterboxRect());
             UiDrawCommandList ui;
@@ -413,10 +507,16 @@ namespace
     void play(Game &game, bool modern)
     {
         Display display(modern, false);
+        game.music.load(display.options.getAudio_MusicVolume());
+        game.sound.load(display.options.getAudio_SoundVolume());
+        AdLibDevice::init();
+        game.audio.init(game.music.gain(), game.sound.gain(), 16, 0, false, "", "");
+        game.audio.playMusic("INTRO.XFM", true);
+        int savedVolumeRevision = game.volumeRevision;
         bool focused = (SDL_GetWindowFlags(display.window.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
         bool captured = false;
         const auto syncMouse = [&]() {
-            const bool wanted = display.options.getGraphics_ModernInterface() && focused && game.running &&
+            const bool wanted = display.modernInterface && focused && game.running &&
                                 game.screen == Screen::Level;
             if (wanted != captured)
             {
@@ -482,6 +582,14 @@ namespace
                 }
                 syncMouse();
             }
+            if (savedVolumeRevision != game.volumeRevision)
+            {
+                display.options.setAudio_MusicVolume(game.music.gain());
+                display.options.setAudio_SoundVolume(game.sound.gain());
+                display.options.saveChanges();
+                savedVolumeRevision = game.volumeRevision;
+            }
+            game.audio.updateSources();
             if (!game.running)
             {
                 break;
@@ -597,6 +705,54 @@ namespace
         }
     }
 
+    void checkAudio()
+    {
+        auto &vfs = VFS::Manager::get();
+        const auto cues = vfs.listFilesWithExtension("xfm");
+        const auto effects = vfs.listFilesWithExtension("voc");
+        if (!vfs.exists("INTRO.XFM") || !vfs.exists(explorationMusic(1).c_str()) || !vfs.exists("CLICK.VOC"))
+        {
+            throw std::runtime_error("Missing retail menu or opening-level audio");
+        }
+        AdLibDevice::init();
+        for (const std::string &name : cues)
+        {
+            auto song = MidiDevice::get().open(name);
+            std::array<int16_t, 4096> samples;
+            bool audible = false;
+            // Some cues start with a rest. Check up to four seconds of stereo output.
+            int rate = 0;
+            if (song)
+            {
+                song->getFormat(&rate);
+            }
+            for (int frames = 0; frames < 4 * rate && !audible;)
+            {
+                const int count = static_cast<int>(song->read(reinterpret_cast<char *>(samples.data()), samples.size() / 2));
+                if (count == 0)
+                {
+                    break;
+                }
+                const auto [low, high] = std::minmax_element(samples.begin(), samples.begin() + 2 * count);
+                audible = (*high - *low) > 32;
+                frames += count;
+            }
+            if (!audible)
+            {
+                throw std::runtime_error("Could not render audible music from " + name);
+            }
+        }
+        for (const std::string &name : effects)
+        {
+            VOCFile effect;
+            if (!effect.init(name.c_str()))
+            {
+                throw std::runtime_error("Could not decode " + name);
+            }
+        }
+        std::cout << "Audio verified (" << cues.size() << " FM cues, " << effects.size() << " sound effects)\n";
+    }
+
     uint32_t layerHash(const std::vector<uint16_t> &words)
     {
         uint32_t hash = 2166136261u;
@@ -654,7 +810,7 @@ int main(int argc, char **argv)
             {
                 std::cout << "Usage: rampage [--modern] [--check] [full-CD directory]\n"
                              "  --modern   Use Vulkan and capture the mouse for free look in the level.\n"
-                             "  --check    Verify the retail menu and opening level, then exit.\n";
+                             "  --check    Verify the retail menu, opening level and audio, then exit.\n";
                 return 0;
             }
             else if (path.empty() && !arg.starts_with("-"))
@@ -679,6 +835,7 @@ int main(int argc, char **argv)
         auto game = std::make_unique<Game>();
         if (check)
         {
+            checkAudio();
             checkRenderers(*game, modern);
             const auto &l = *game->level;
             std::cout << l.name << " | " << l.info << " | " << l.width << "x" << l.height << " | spawn " << l.startX

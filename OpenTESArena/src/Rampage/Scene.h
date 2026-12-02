@@ -18,5 +18,6 @@ namespace Rampage
 
     void turnCamera(Camera &camera, double yawDelta, double pitchDelta, double pitchLimit);
     void moveCamera(const Level &level, Camera &camera, double forward, double sideways);
-    void openDoor(Level &level, const Camera &camera);
+    // Returns the opening sound from the level definitions, or an empty name.
+    std::string openDoor(Level &level, const Camera &camera);
 } // namespace Rampage

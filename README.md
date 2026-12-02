@@ -4,7 +4,9 @@ OpenTRArena is a native port of Bethesda’s *The Terminator: Rampage*. It uses 
 
 ## Build and play
 
-Use CMake 3.21 or newer, a C++20 compiler, and SDL2 development files. For modern mode, install Vulkan headers and the loader before configuring. On macOS, Homebrew provides the dependencies with `brew install sdl2 vulkan-loader molten-vk`. [MoltenVK](https://github.com/KhronosGroup/MoltenVK)
+Use CMake 3.21 or newer, C and C++20 compilers, and development files for SDL2 and OpenAL. For modern mode, install Vulkan headers and the loader before configuring. On macOS, Homebrew provides the dependencies with `brew install sdl2 openal-soft vulkan-loader molten-vk`. [MoltenVK](https://github.com/KhronosGroup/MoltenVK)
+
+CMake downloads a pinned release of libADLMIDI on the first build. It plays the FM score with the retail AdLib instrument bank. [libADLMIDI source and license](https://github.com/Wohlstand/libADLMIDI/tree/v1.6.2.1#license)
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -15,6 +17,8 @@ cmake --build build --config Release
 Pass a directory containing **GLOBAL.BSA** and **GAME.MIF** from the full game. If those files are in `gamedata/full` in the repository or beside the executable, the directory argument is optional. Multi-configuration builds put the executable in the configuration directory, for example `build/Release/rampage.exe`.
 
 `--modern` enables Vulkan at window resolution and horizontal and vertical mouselook. The renderer prints the selected GPU at startup. Launch without the flag for the classic software view and keyboard turning.
+
+Both modes play the retail intro music at the main menu and switch to the first floor’s exploration theme when you start a game. Menu buttons and doors use the original sound effects. In **Setup**, click **Music On** or **Sound On** to mute or unmute each one, or click a volume step to set its level. The game saves these settings between sessions.
 
 | Action | Input |
 | --- | --- |
@@ -32,6 +36,6 @@ Pass a directory containing **GLOBAL.BSA** and **GAME.MIF** from the full game. 
 ./build/rampage --modern --check /path/to/retail-game
 ```
 
-The first command checks the menu and opening level with SDL’s headless driver. The second also opens a Vulkan window, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
+The first command checks the menu and opening level with SDL’s headless driver. It also renders samples from each of the 14 retail FM cues and decodes all 77 sound effects without opening an audio device. The second command also opens a Vulkan window, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
 
 The fork's build rules live in `cmake/Rampage.cmake`, and its game-specific code lives in `OpenTESArena/src/Rampage`. The top-level build selects Rampage by default.

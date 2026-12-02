@@ -482,21 +482,24 @@ void AudioManager::init(double musicVolume, double soundVolume, int maxChannels,
 	ALCdevice *device = alcOpenDevice(nullptr);
 	if (device == nullptr)
 	{
-		DebugLogWarning("alcOpenDevice() error 0x" + String::toHexString(alGetError()) + ".");
+		DebugLogWarning("Could not open the default audio device.");
 		return;
 	}
 
 	ALCcontext *context = alcCreateContext(device, nullptr);
 	if (context == nullptr)
 	{
-		DebugLogWarning("alcCreateContext() error 0x" + String::toHexString(alGetError()) + ".");
+		DebugLogWarning("alcCreateContext() error 0x" + String::toHexString(alcGetError(device)) + ".");
+		alcCloseDevice(device);
 		return;
 	}
 
 	const ALCboolean success = alcMakeContextCurrent(context);
 	if (success != AL_TRUE)
 	{
-		DebugLogWarning("alcMakeContextCurrent() error 0x" + String::toHexString(alGetError()) + ".");
+		DebugLogWarning("alcMakeContextCurrent() error 0x" + String::toHexString(alcGetError(device)) + ".");
+		alcDestroyContext(context);
+		alcCloseDevice(device);
 		return;
 	}
 
@@ -514,6 +517,7 @@ void AudioManager::init(double musicVolume, double soundVolume, int maxChannels,
 		if (status != AL_NO_ERROR)
 		{
 			DebugLogWarning("alGenSources() error 0x" + String::toHexString(status) + ".");
+			break;
 		}
 
 		alSource3f(source, AL_POSITION, 0.0f, 0.0f, 0.0f);
@@ -541,7 +545,7 @@ void AudioManager::init(double musicVolume, double soundVolume, int maxChannels,
 	TextLinesFile singleInstanceSoundsFile;
 	const std::string singleInstanceSoundsFilename = "SingleInstanceSounds.txt";
 	const std::string singleInstanceSoundsPath = audioDataPath + singleInstanceSoundsFilename;
-	if (!singleInstanceSoundsFile.init(singleInstanceSoundsPath.c_str()))
+	if (!audioDataPath.empty() && !singleInstanceSoundsFile.init(singleInstanceSoundsPath.c_str()))
 	{
 		DebugLogWarningFormat("Missing %s in \"%s\".", singleInstanceSoundsFilename.c_str(), audioDataPath.c_str());
 	}
@@ -556,7 +560,7 @@ void AudioManager::init(double musicVolume, double soundVolume, int maxChannels,
 	TextLinesFile vocRepairFile;
 	const std::string vocRepairFilename = "VocRepair.txt";
 	const std::string vocRepairPath = audioDataPath + vocRepairFilename;
-	if (!vocRepairFile.init(vocRepairPath.c_str()))
+	if (!audioDataPath.empty() && !vocRepairFile.init(vocRepairPath.c_str()))
 	{
 		DebugLogWarningFormat("Missing %s in \"%s\".", vocRepairFilename.c_str(), audioDataPath.c_str());
 	}
@@ -815,7 +819,7 @@ void AudioManager::resetSource(ALuint source)
 
 void AudioManager::playMusic(const std::string &filename, bool loop)
 {
-	if (mCurrentSong == filename)
+	if (mCurrentSong == filename && mSongStream && mSongStream->isPlaying())
 	{
 		return;
 	}
@@ -1179,6 +1183,11 @@ void AudioManager::playSoundOneShot(const std::string &filename, const Double3 &
 
 void AudioManager::playSoundOneShot(const std::string &filename)
 {
+	if (mFreeSources.empty() || !this->soundExists(filename))
+	{
+		return;
+	}
+
 	constexpr bool isOneShot = true;
 	constexpr bool is3D = false;
 	const SoundInstanceID instID = this->allocateSound(filename, isOneShot, is3D);

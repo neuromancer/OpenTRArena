@@ -40,7 +40,7 @@ void Rampage::moveCamera(const Level &level, Camera &camera, double forward, dou
     }
 }
 
-void Rampage::openDoor(Level &level, const Camera &camera)
+std::string Rampage::openDoor(Level &level, const Camera &camera)
 {
     for (double d = 0.1; d <= 1.5; d += 0.1)
     {
@@ -48,9 +48,10 @@ void Rampage::openDoor(Level &level, const Camera &camera)
         const int y = static_cast<int>(std::floor(camera.y + std::sin(camera.angle) * d));
         if (!level.contains(x, y))
         {
-            return;
+            break;
         }
-        if (level.wallTexture(x, y) < 0)
+        const int texture = level.wallTexture(x, y);
+        if (texture < 0)
         {
             continue;
         }
@@ -58,7 +59,13 @@ void Rampage::openDoor(Level &level, const Camera &camera)
         {
             level.walls[y * level.width + x] = 0;
             ++level.wallRevision;
+            const auto type = level.doorTypes.find(texture);
+            if (type != level.doorTypes.end())
+            {
+                return level.sounds[31 + type->second];
+            }
         }
-        return;
+        break;
     }
+    return {};
 }

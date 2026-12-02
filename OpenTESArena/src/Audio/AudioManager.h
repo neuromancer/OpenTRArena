@@ -99,8 +99,6 @@ private:
 	void setListenerPosition(const Double3 &position);
 	void setListenerOrientation(const Double3 &forward, const Double3 &up);
 
-	void playMusic(const std::string &filename, bool loop);
-
 	void resetSource(ALuint source);
 public:
 	AudioManager();
@@ -130,6 +128,7 @@ public:
 	// lead-in to the actual music. If no music definition is given, the current music is stopped.
 	void setMusic(const MusicDefinition *musicDef, const MusicDefinition *optMusicDef = nullptr);
 
+	void playMusic(const std::string &filename, bool loop);
 	void stopMusic();
 	void stopSounds();
 
