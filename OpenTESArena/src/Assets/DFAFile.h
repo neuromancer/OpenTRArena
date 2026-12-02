@@ -12,7 +12,7 @@ private:
 	Buffer<Buffer2D<uint8_t>> images;
 	int width, height;
 public:
-	bool init(const char *filename, bool firstFrameOnly = false);
+	bool init(const char *filename);
 
 	// Gets the number of images.
 	int getImageCount() const;

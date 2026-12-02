@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <climits>
 #include <string>
 
 #include "Compression.h"
@@ -9,7 +10,7 @@
 #include "components/utilities/Span.h"
 #include "components/vfs/manager.hpp"
 
-bool DFAFile::init(const char *filename, bool firstFrameOnly)
+bool DFAFile::init(const char *filename)
 {
 	Buffer<std::byte> src;
 	if (!VFS::Manager::get().read(filename, &src))
@@ -22,15 +23,16 @@ bool DFAFile::init(const char *filename, bool firstFrameOnly)
 	const uint8_t *srcPtr = reinterpret_cast<const uint8_t*>(src.begin());
 
 	// Read DFA header data.
-	const uint16_t imageCount = firstFrameOnly ? 1 : Bytes::getLE16(srcPtr);
+	const uint16_t imageCount = Bytes::getLE16(srcPtr);
 	//const uint16_t unknown1 = Bytes::getLE16(srcPtr + 2); // Uncomment these when in use.
 	//const uint16_t unknown2 = Bytes::getLE16(srcPtr + 4);
 	const uint16_t width = Bytes::getLE16(srcPtr + 6);
 	const uint16_t height = Bytes::getLE16(srcPtr + 8);
 	const uint16_t compressedLength = Bytes::getLE16(srcPtr + 10); // First frame.
 	const uint32_t pixels = static_cast<uint32_t>(width) * height;
-	if (Bytes::getLE16(srcPtr) == 0 || pixels == 0 || pixels > compressedLength * 128u ||
-		12 + compressedLength > src.getCount()) return false;
+	if (imageCount == 0 || pixels == 0 || pixels > compressedLength * 128u ||
+		static_cast<int64_t>(pixels) * imageCount > INT_MAX ||
+		12 + compressedLength + (imageCount - 1) * 4 > src.getCount()) return false;
 
 	// Frame data with palette indices.
 	this->images.init(imageCount);

@@ -65,8 +65,8 @@ set(render_sources
     Rendering/RenderFrameSettings Rendering/RenderInitSettings Rendering/RenderMaterialUtils
     Rendering/RenderMeshInstance Rendering/RenderTextureUtils Rendering/Sdl2DSoft3DRenderBackend
     Rendering/SdlUiRenderer Rendering/SoftwareRenderer
-    Game/Options Math/BoundingBox Math/MathUtils Math/Matrix4 Math/Random Math/Rect Math/Vector2 Math/Vector3 Math/Vector4
-    UI/Surface UI/UiDrawCommand Utilities/Color Utilities/Platform Voxels/VoxelUtils World/ChunkUtils World/Coord)
+    Game/Options Math/BoundingBox Math/MathUtils Math/Matrix4 Math/Random Math/Rect Math/Vector2 Math/Vector3
+    UI/Surface UI/UiDrawCommand Utilities/Platform Voxels/VoxelUtils World/ChunkUtils)
 foreach(source IN LISTS render_sources)
     target_sources(rampage PRIVATE "${src}/${source}.cpp")
 endforeach()

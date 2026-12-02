@@ -11,7 +11,7 @@
 #include "components/utilities/Bytes.h"
 #include "components/vfs/manager.hpp"
 
-bool CFAFile::init(const char *filename, bool firstFrameOnly)
+bool CFAFile::init(const char *filename)
 {
 	Buffer<std::byte> src;
 	if (!VFS::Manager::get().readCaseInsensitive(filename, &src))
@@ -30,9 +30,9 @@ bool CFAFile::init(const char *filename, bool firstFrameOnly)
 	const uint16_t xOffset = Bytes::getLE16(srcPtr + 6);
 	const uint16_t yOffset = Bytes::getLE16(srcPtr + 8);
 	const uint8_t bitsPerPixel = *(srcPtr + 10); // Determines demuxing routine.
-	const uint8_t frameCount = firstFrameOnly ? 1 : srcPtr[11];
+	const uint8_t frameCount = *(srcPtr + 11);
 	const uint16_t headerSize = Bytes::getLE16(srcPtr + 12);
-	if (srcPtr[11] == 0 || bitsPerPixel < 1 || bitsPerPixel > 8 || widthUncompressed == 0 || height == 0 ||
+	if (frameCount == 0 || bitsPerPixel < 1 || bitsPerPixel > 8 || widthUncompressed == 0 || height == 0 ||
 		headerSize < 76 || headerSize > src.getCount() || widthCompressed != (widthUncompressed * bitsPerPixel + 7) / 8)
 		return false;
 
@@ -52,11 +52,11 @@ bool CFAFile::init(const char *filename, bool firstFrameOnly)
 
 	const int64_t packedSize = static_cast<int64_t>(widthCompressed) * height * frameCount;
 	const int64_t pixels = static_cast<int64_t>(widthUncompressed) * height * frameCount;
-	const int end = firstFrameOnly && srcPtr[11] > 1 ? Bytes::getLE16(srcPtr + 14) : src.getCount();
-	if (pixels > INT_MAX || end < headerSize || end > src.getCount() || packedSize > (end - headerSize) * int64_t(128))
+	const int encodedSize = src.getCount() - headerSize;
+	if (pixels > INT_MAX || packedSize > encodedSize * int64_t(128))
 		return false;
 	Buffer<uint8_t> decomp(static_cast<int>(packedSize));
-	if (!Compression::decodeRLE({ srcPtr + headerSize, end - headerSize }, decomp)) return false;
+	if (!Compression::decodeRLE({ srcPtr + headerSize, encodedSize }, decomp)) return false;
 
 	// Buffers for frame palette indices.
 	this->images.init(frameCount);

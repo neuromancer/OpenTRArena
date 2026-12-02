@@ -22,12 +22,14 @@
 #include "../Assets/VOCFile.h"
 #include "../Audio/AudioManager.h"
 #include "../Game/Options.h"
+#include "../Math/Rect.h"
 #include "../Rendering/RenderBackendType.h"
 #include "../Rendering/RenderCamera.h"
 #include "../Rendering/RenderDrawCommand.h"
 #include "../Rendering/Renderer.h"
 #include "../UI/Surface.h"
 #include "../UI/UiDrawCommand.h"
+#include "../Utilities/Platform.h"
 #include "components/vfs/manager.hpp"
 
 namespace
@@ -45,11 +47,6 @@ namespace
         Victory,
         Level
     };
-
-    bool inside(int x, int y, const SDL_Rect &r)
-    {
-        return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-    }
 
     // Setup control records and Miles volume table from the retail executable.
     constexpr int VolumeSteps[] = {13, 25, 38, 51, 64, 76, 89, 102, 114, 120};
@@ -71,16 +68,16 @@ namespace
             }
         }
 
-        bool click(int x, int y)
+        bool click(Int2 point)
         {
-            if (inside(x, y, {11, toggleY - 2, 67, 9}))
+            if (Rect(11, toggleY - 2, 67, 9).contains(point))
             {
                 enabled = !enabled;
                 return true;
             }
             for (int i = 0; i < std::size(VolumeSteps); ++i)
             {
-                if (inside(x, y, {85 + 12 * i, stepsY - 1, 8, 7}))
+                if (Rect(85 + 12 * i, stepsY - 1, 8, 7).contains(point))
                 {
                     volume = VolumeSteps[i] / 127.0;
                     enabled = true;
@@ -125,7 +122,7 @@ namespace
     };
     struct MenuButton
     {
-        SDL_Rect bounds;
+        Rect bounds;
         SDL_Keycode key;
     };
     // The seven 100-byte main-menu control records start at retail module offset 0x15050.
@@ -457,14 +454,14 @@ namespace
             return false;
         }
 
-        bool click(int x, int y)
+        bool click(Int2 point)
         {
             message.clear();
             if (screen == Screen::MainMenu)
             {
                 for (int i = 0; i < std::size(MainButtons); ++i)
                 {
-                    if (inside(x, y, MainButtons[i].bounds))
+                    if (MainButtons[i].bounds.contains(point))
                     {
                         activate(static_cast<MainAction>(i));
                         break;
@@ -473,28 +470,28 @@ namespace
             }
             else if (screen == Screen::Setup)
             {
-                if (inside(x, y, {246, 3, 73, 20}))
+                if (Rect(246, 3, 73, 20).contains(point))
                 {
                     back();
                 }
-                else if (inside(x, y, {236, 180, 78, 16}))
+                else if (Rect(236, 180, 78, 16).contains(point))
                 {
                     running = false;
                 }
-                else if (inside(x, y, {2, 3, 72, 20}))
+                else if (Rect(2, 3, 72, 20).contains(point))
                 {
                     audio.playSoundOneShot("CLICK.VOC");
                     openSlots(SaveMenu::Mode::Load);
                 }
-                else if (inside(x, y, {78, 3, 73, 20}))
+                else if (Rect(78, 3, 73, 20).contains(point))
                 {
                     openSlots(SaveMenu::Mode::Save);
                 }
-                else if (inside(x, y, {155, 3, 73, 20}))
+                else if (Rect(155, 3, 73, 20).contains(point))
                 {
                     openSlots(SaveMenu::Mode::Delete);
                 }
-                else if (music.click(x, y) || sound.click(x, y))
+                else if (music.click(point) || sound.click(point))
                 {
                     ++volumeRevision;
                     audio.setMusicVolume(music.gain());
@@ -504,15 +501,15 @@ namespace
             }
             else if (screen == Screen::Slots)
             {
-                finishSlotAction(saveMenu.click({x, y}, *this));
+                finishSlotAction(saveMenu.click(point, *this));
             }
             else if (screen == Screen::Cinematic) nextClip();
             else if (screen == Screen::Victory) finishVictory();
             else if (screen == Screen::ComponentList) showSchematic(false);
             else if (screen == Screen::Schematic)
             {
-                if (inside(x, y, {234, 20, 79, 16})) screen = Screen::Level;
-                else if (inside(x, y, {186, 44, 131, 16})) showSchematic(true);
+                if (Rect(234, 20, 79, 16).contains(point)) screen = Screen::Level;
+                else if (Rect(186, 44, 131, 16).contains(point)) showSchematic(true);
             }
             else if (!useDoor())
             {
@@ -656,12 +653,6 @@ namespace
         }
     };
 
-    fs::path executableDirectory()
-    {
-        std::unique_ptr<char, decltype(&SDL_free)> base(SDL_GetBasePath(), SDL_free);
-        return base ? fs::path(base.get()) : fs::current_path();
-    }
-
     struct Display
     {
         Window window;
@@ -677,7 +668,7 @@ namespace
 
         Display(bool modern, bool checking)
         {
-            const auto root = executableDirectory();
+            const fs::path root = Platform::getBasePath();
             options.setGraphics_ScreenWidth(960);
             options.setGraphics_ScreenHeight(600);
             options.setGraphics_GraphicsAPI(static_cast<int>(RenderBackendType::Sdl2DSoft3D));
@@ -773,17 +764,17 @@ namespace
                 std::copy(art.begin(), art.end(), pixels.begin());
                 if (game.screen == Screen::MainMenu)
                 {
-                    const auto &r = MainButtons[Easy + game.difficulty].bounds;
+                    const Rect &r = MainButtons[Easy + game.difficulty].bounds;
                     const uint32_t color = Color(89, 107, 161).toRGBA();
-                    for (int x = r.x; x < r.x + r.w; ++x)
+                    for (int x = r.x; x < r.getRight(); ++x)
                     {
                         pixels.set(x, r.y, color);
-                        pixels.set(x, r.y + r.h - 1, color);
+                        pixels.set(x, r.getBottom() - 1, color);
                     }
-                    for (int y = r.y; y < r.y + r.h; ++y)
+                    for (int y = r.y; y < r.getBottom(); ++y)
                     {
                         pixels.set(r.x, y, color);
-                        pixels.set(r.x + r.w - 1, y, color);
+                        pixels.set(r.getRight() - 1, y, color);
                     }
                 }
                 else if (game.screen == Screen::Setup)
@@ -972,7 +963,7 @@ namespace
                     {
                         if (focused && !cheatInput.waiting)
                         {
-                            mouseFiring = game.click(0, 0);
+                            mouseFiring = game.click({0, 0});
                         }
                     }
                     else
@@ -982,7 +973,7 @@ namespace
                         if (display.window.letterboxContains(pixel))
                         {
                             const Int2 point = display.window.nativeToOriginal(pixel);
-                            game.click(point.x, point.y);
+                            game.click(point);
                         }
                     }
                 }
@@ -1224,12 +1215,12 @@ namespace
             throw std::runtime_error("Save check did not reach a mid-animation checkpoint");
 
         game.key(SDLK_ESCAPE);
-        game.click(86, 10); // Setup > Save.
+        game.click({86, 10}); // Setup > Save.
         game.key(SDLK_RETURN);
         game.saveMenu.text("Cancelled");
         game.key(SDLK_ESCAPE);
         if (!listSaves(directory).empty()) throw std::runtime_error("Cancelling created a save file");
-        game.click(35, 41); // << NEW FILE >>
+        game.click({35, 41}); // << NEW FILE >>
         game.saveMenu.text("Ground checkpoint");
         game.key(SDLK_RETURN);
         const auto slots = listSaves(directory);
@@ -1319,12 +1310,12 @@ namespace
         if (game.screen != Screen::Level || game.levelGeneration != generation + 1)
             throw std::runtime_error("Could not load a valid slot after a damaged one");
         game.key(SDLK_ESCAPE);
-        game.click(159, 8); // Setup > Delete.
-        game.click(36, 41);
-        game.click(180, 115); // Cancel.
+        game.click({159, 8}); // Setup > Delete.
+        game.click({36, 41});
+        game.click({180, 115}); // Cancel.
         if (!fs::exists(broken)) throw std::runtime_error("Cancelling a deletion removed the save");
-        game.click(36, 41);
-        game.click(83, 115); // Confirm.
+        game.click({36, 41});
+        game.click({83, 115}); // Confirm.
         game.key(SDLK_RETURN);
         game.key(SDLK_y);
         if (!listSaves(directory).empty()) throw std::runtime_error("Confirmed deletion left a save in the slot list");
@@ -1389,7 +1380,7 @@ namespace
         game.key(SDLK_F1);
         const auto emptyList = captureView(display, game);
         game.key(SDLK_ESCAPE);
-        game.click(240, 26);
+        game.click({240, 26});
         collect(82, 69);
         const auto tick = actors.ticks;
         step(1);
@@ -1742,8 +1733,8 @@ namespace
             throw std::runtime_error("Menu differs from the retail artwork");
         }
 
-        const SDL_Rect &button = MainButtons[NewGame].bounds;
-        game.click(button.x + 1, button.y + 1);
+        const Rect &button = MainButtons[NewGame].bounds;
+        game.click({button.x + 1, button.y + 1});
         auto opening = captureView(display, game);
         // These rows show only the 3D world, even with the retail HUD enabled.
         const auto world = opening.begin() + 50 * ScreenWidth;
@@ -1909,7 +1900,7 @@ namespace
 
     fs::path defaultDataPath()
     {
-        const fs::path exeDir = executableDirectory();
+        const fs::path exeDir = Platform::getBasePath();
         for (auto path : {exeDir / "gamedata/full", exeDir / "../gamedata/full", fs::current_path() / "gamedata/full",
                           fs::current_path()})
         {

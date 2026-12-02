@@ -45,7 +45,7 @@ namespace Rampage
     struct ActorArt
     {
         EntityAnimationDefinition animation;
-        std::vector<int> sprites; // Indexed by the animation's linearized keyframe.
+        int firstSprite = -1; // Frames are appended in the animation's linearized keyframe order.
         int actionState = -1;
     };
 

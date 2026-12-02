@@ -22,7 +22,7 @@ private:
 	static void demux6(const uint8_t *src, uint8_t *dst);
 	static void demux7(const uint8_t *src, uint8_t *dst);
 public:
-	bool init(const char *filename, bool firstFrameOnly = false);
+	bool init(const char *filename);
 
 	// Gets the number of images.
 	int getImageCount() const;

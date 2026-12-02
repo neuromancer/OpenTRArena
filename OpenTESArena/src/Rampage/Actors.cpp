@@ -229,9 +229,7 @@ Rampage::ActorView Rampage::ActorSystem::view(const Actor &actor, Int2 player) c
     const auto &def = definitions[static_cast<int>(actor.type)];
     int state = actor.animation.currentStateIndex;
     const ActorArt &art = state == Live && actor.exposed ? *def.exposed : static_cast<const ActorArt &>(def);
-    const auto &list = art.animation.keyframeLists[art.animation.states[state].keyframeListsIndex];
-    const int tick = static_cast<int>(std::lround(actor.animation.progressPercent * list.keyframeCount));
-    int frame = actor.animation.isLooping ? tick % list.keyframeCount : std::min(tick, list.keyframeCount - 1);
+    int frame;
     int direction = 0;
     bool mirrored = false;
     if (state == Live && actor.type != ActorType::Seeker)
@@ -258,6 +256,12 @@ Rampage::ActorView Rampage::ActorSystem::view(const Actor &actor, Int2 player) c
             }
         }
     }
+    else
+    {
+        const auto &list = art.animation.keyframeLists[art.animation.states[state].keyframeListsIndex];
+        const int tick = static_cast<int>(std::lround(actor.animation.progressPercent * list.keyframeCount));
+        frame = actor.animation.isLooping ? tick % list.keyframeCount : std::min(tick, list.keyframeCount - 1);
+    }
     const int index = art.animation.getLinearizedKeyframeIndex(state, direction, frame);
     const bool human = actor.type == ActorType::Terminator || actor.type == ActorType::Infiltrator;
     const double scale = actor.animation.currentStateIndex == Debris ? 1.0 :
@@ -269,7 +273,7 @@ Rampage::ActorView Rampage::ActorSystem::view(const Actor &actor, Int2 player) c
         else if (actor.exposed) elevation -= 22;
         else if (actor.type == ActorType::MetaGuard) elevation -= 9;
     }
-    return {art.sprites[index], mirrored, scale, elevation};
+    return {art.firstSprite + index, mirrored, scale, elevation};
 }
 
 std::optional<Int2> Rampage::ActorSystem::chooseWaypoint(const Level &level, const Actor &actor, Int2 player,

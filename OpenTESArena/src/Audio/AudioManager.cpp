@@ -1183,7 +1183,7 @@ void AudioManager::playSoundOneShot(const std::string &filename, const Double3 &
 
 void AudioManager::playSoundOneShot(const std::string &filename)
 {
-	if (mFreeSources.empty() || !this->soundExists(filename))
+	if (mFreeSources.empty() || !mSoundBuffers.contains(filename))
 	{
 		return;
 	}

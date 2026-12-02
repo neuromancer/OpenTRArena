@@ -178,7 +178,7 @@ namespace
         else if (name.ends_with(".CFA"))
         {
             CFAFile cfa;
-            if (cfa.init(name.c_str(), true))
+            if (cfa.init(name.c_str()))
             {
                 return copy(cfa.getWidth(), cfa.getHeight(), cfa.getPixels(0));
             }
@@ -186,7 +186,7 @@ namespace
         else if (name.ends_with(".DFA"))
         {
             DFAFile dfa;
-            if (dfa.init(name.c_str(), true))
+            if (dfa.init(name.c_str()))
             {
                 return copy(dfa.getWidth(), dfa.getHeight(), dfa.getPixels(0));
             }
@@ -215,7 +215,6 @@ namespace
                 throw std::runtime_error("Too many actor keyframes in " + name);
             }
             const uint8_t *pixels = cfa.getPixels(frame);
-            def.sprites.push_back(static_cast<int>(level.sprites.size()));
             level.sprites.push_back({w, h, std::vector<uint8_t>(pixels, pixels + w * h)});
         }
         return state;
@@ -347,6 +346,7 @@ namespace
             }
             const auto walk = [&](Rampage::ActorArt &art, int first) {
                 art.animation.init("Live");
+                art.firstSprite = static_cast<int>(level.sprites.size());
                 const int count = node || enemy == Rampage::ActorType::Skimmer ? 6 : 11;
                 const int state = readActorAnimation(level, art, flatNames.at(first), "Live", true, count);
                 for (int i = 1; humanoid && i < 5; ++i)
