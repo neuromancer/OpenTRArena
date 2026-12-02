@@ -82,7 +82,7 @@ bool COLFile::init(const char *filename)
 		});
 	}
 
-	return true;
+	return success;
 }
 
 const Palette &COLFile::getPalette() const

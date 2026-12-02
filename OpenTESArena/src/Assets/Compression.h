@@ -14,14 +14,14 @@
 namespace Compression
 {
 	// Uncompresses an RLE run of bytes.
-	void decodeRLE(const uint8_t *src, int stopCount, Span<uint8_t> dst);
+	bool decodeRLE(Span<const uint8_t> encoded, Span<uint8_t> dst);
 
 	// Uncompresses an RLE run of words. Used with .RMD files.
 	void decodeRLEWords(const uint8_t *src, int stopCount, Span<uint8_t> out);
 
 	// Works with .IMG and .CIF type 4 files.
 	template<typename T>
-	void decodeType04(T src, T srcend, Span<uint8_t> out)
+	bool decodeType04(T src, T srcend, Span<uint8_t> out)
 	{
 		auto dst = out.begin();
 
@@ -50,22 +50,21 @@ namespace Compression
 
 			if ((mask & 1))
 			{
-				DebugAssertMsg(src != srcend, "Unexpected end of image.");
-				DebugAssertMsg(dst != out.end(), "Decoded image overflow.");
+				if (src == srcend || dst == out.end()) return false;
 
 				history[historypos++ & 0x0FFF] = *src;
 				*(dst++) = *(src++);
 			}
 			else
 			{
-				DebugAssertMsg(std::distance(src, srcend) >= 2, "Unexpected end of image.");
+				if (std::distance(src, srcend) < 2) return false;
 
 				uint8_t byte1 = *(src++);
 				uint8_t byte2 = *(src++);
 				int tocopy = (byte2 & 0x0F) + 3;
 				int copypos = (((byte2 & 0xF0) << 4) | byte1) + 18;
 
-				DebugAssertMsg(std::distance(dst, out.end()) >= tocopy, "Decoded image overflow.");
+				if (std::distance(dst, out.end()) < tocopy) return false;
 
 				for (int i = 0; i < tocopy; i++)
 				{
@@ -77,12 +76,14 @@ namespace Compression
 			bitcount--;
 		}
 
+		// Type 4 images can omit a zero-filled tail.
 		std::fill(dst, out.end(), 0);
+		return true;
 	}
 
 	// Works with type 8 .IMG and .CIF files, and voxel data in .MIF files.
 	template<typename T>
-	void decodeType08(T src, T srcend, Span<uint8_t> out)
+	bool decodeType08(T src, T srcend, Span<uint8_t> out)
 	{
 		constexpr std::array<uint8_t, 256> highOffsetBits =
 		{
@@ -158,6 +159,7 @@ namespace Compression
 
 		uint16_t bitmask = 0;
 		uint8_t validbits = 0;
+		auto remainingBits = std::distance(src, srcend) * 8;
 
 		// This feels like some form of adaptive Huffman coding, with a form of LZ
 		// compression. DEFLATE?
@@ -169,6 +171,7 @@ namespace Compression
 			uint16_t node = NodeTree[626];
 			while (node < 627)
 			{
+				if (remainingBits-- == 0) return false;
 				while (validbits < 9)
 				{
 					if (src != srcend)
@@ -252,6 +255,8 @@ namespace Compression
 				}
 
 				uint8_t tableidx = bitmask >> 8;
+				if (remainingBits < 8) return false;
+				remainingBits -= 8;
 				bitmask <<= 8;
 				validbits -= 8;
 
@@ -260,6 +265,7 @@ namespace Compression
 				uint16_t offsetLow = tableidx;
 				for (uint16_t i = 0; i < bitcount; i++)
 				{
+					if (remainingBits-- == 0) return false;
 					while (validbits < 9)
 					{
 						if (src != srcend)
@@ -277,6 +283,7 @@ namespace Compression
 
 				uint16_t copypos = historypos - (offsetHigh | (offsetLow & 0x003F)) - 1;
 				uint16_t tocopy = codeword - 256 + 3;
+				if (std::distance(dst, out.end()) < tocopy) return false;
 				for (uint16_t i = 0; i < tocopy; i++)
 				{
 					*dst = history[copypos++ & 0x0FFF];
@@ -284,5 +291,6 @@ namespace Compression
 				}
 			}
 		}
+		return true;
 	}
 }

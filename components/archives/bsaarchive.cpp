@@ -20,11 +20,14 @@ void BsaArchive::loadNamed(size_t count, std::istream& stream)
         DebugLogErrorFormat("Failed to seek to archive footer (%d entries)", count);
         return;
     }
+    const std::streamoff footer = stream.tellg();
+    if (footer < base) return;
 
     for(size_t i = 0;i < count;++i)
     {
         char name[DOSUtils::FilenameBufferSize];
-        stream.read(name, sizeof(name)-1);
+        if (!stream.read(name, sizeof(name)-1))
+            return;
         name[DOSUtils::FilenameBufferSize - 1] = '\0'; // Ensure null termination
         std::replace(std::begin(name), std::end(name), '\\', '/');
         names.emplace_back(std::string(name));
@@ -33,12 +36,17 @@ void BsaArchive::loadNamed(size_t count, std::istream& stream)
         if (isCompressed)
         {
             DebugLogError("Compressed entries not supported");
-            continue;
+            return;
         }
 
         Entry entry;
         entry.mStart = (i == 0) ? base : entries[i-1].mEnd;
         entry.mEnd = entry.mStart + read_le32(stream);
+        if (entry.mEnd > footer)
+        {
+            DebugLogError("BSA entry exceeds data area");
+            return;
+        }
         entries.emplace_back(std::move(entry));
     }
 
@@ -66,6 +74,8 @@ void BsaArchive::loadNamed(size_t count, std::istream& stream)
 void BsaArchive::load(const std::string &fname)
 {
     mFilename = fname;
+    mLookupName.clear();
+    mEntries.clear();
 
     std::ifstream stream(mFilename, std::ios::binary);
     if (!stream.is_open())

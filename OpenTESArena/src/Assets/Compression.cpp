@@ -3,47 +3,30 @@
 #include "components/debug/Debug.h"
 #include "components/utilities/Bytes.h"
 
-void Compression::decodeRLE(const uint8_t *src, int stopCount, Span<uint8_t> dst)
+bool Compression::decodeRLE(Span<const uint8_t> encoded, Span<uint8_t> dst)
 {
-	// Adapted from WinArena.
-	int i = 0;
-	int o = 0;
-
-	while (o < stopCount)
+	auto out = dst.begin();
+	const uint8_t *src = encoded.begin();
+	const uint8_t *end = encoded.end();
+	while (out != dst.end())
 	{
-		const uint8_t sample = src[i];
-		src++;
-
-		// Is the selected byte part of a compressed packet?
-		if ((sample & 0x80) != 0)
+		if (src == end) return false;
+		const uint8_t control = *src++;
+		const int count = (control & 0x7F) + 1;
+		if (dst.end() - out < count) return false;
+		if ((control & 0x80) != 0)
 		{
-			const uint8_t value = src[i];
-			src++;
-
-			const uint32_t count = static_cast<uint32_t>(sample) - 0x7F;
-
-			DebugAssert(o >= 0);
-			DebugAssert((o + static_cast<int>(count)) <= dst.getCount());
-			for (uint32_t j = 0; j < count; j++)
-			{
-				dst[o] = value;
-				o++;
-			}
+			if (src == end) return false;
+			out = std::fill_n(out, count, *src++);
 		}
 		else
 		{
-			const uint32_t count = static_cast<uint32_t>(sample) + 1;
-
-			DebugAssert(o >= 0);
-			DebugAssert((o + static_cast<int>(count)) <= dst.getCount());
-			for (uint32_t j = 0; j < count; j++)
-			{
-				dst[o] = src[i];
-				o++;
-				i++;
-			}
+			if (end - src < count) return false;
+			out = std::copy_n(src, count, out);
+			src += count;
 		}
 	}
+	return true;
 }
 
 void Compression::decodeRLEWords(const uint8_t *src, int stopCount, Span<uint8_t> out)

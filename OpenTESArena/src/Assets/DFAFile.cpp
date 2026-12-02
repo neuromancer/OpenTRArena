@@ -9,7 +9,7 @@
 #include "components/utilities/Span.h"
 #include "components/vfs/manager.hpp"
 
-bool DFAFile::init(const char *filename)
+bool DFAFile::init(const char *filename, bool firstFrameOnly)
 {
 	Buffer<std::byte> src;
 	if (!VFS::Manager::get().read(filename, &src))
@@ -18,15 +18,19 @@ bool DFAFile::init(const char *filename)
 		return false;
 	}
 
+	if (src.getCount() < 12) return false;
 	const uint8_t *srcPtr = reinterpret_cast<const uint8_t*>(src.begin());
 
 	// Read DFA header data.
-	const uint16_t imageCount = Bytes::getLE16(srcPtr);
+	const uint16_t imageCount = firstFrameOnly ? 1 : Bytes::getLE16(srcPtr);
 	//const uint16_t unknown1 = Bytes::getLE16(srcPtr + 2); // Uncomment these when in use.
 	//const uint16_t unknown2 = Bytes::getLE16(srcPtr + 4);
 	const uint16_t width = Bytes::getLE16(srcPtr + 6);
 	const uint16_t height = Bytes::getLE16(srcPtr + 8);
 	const uint16_t compressedLength = Bytes::getLE16(srcPtr + 10); // First frame.
+	const uint32_t pixels = static_cast<uint32_t>(width) * height;
+	if (Bytes::getLE16(srcPtr) == 0 || pixels == 0 || pixels > compressedLength * 128u ||
+		12 + compressedLength > src.getCount()) return false;
 
 	// Frame data with palette indices.
 	this->images.init(imageCount);
@@ -34,7 +38,7 @@ bool DFAFile::init(const char *filename)
 	// Uncompress the initial frame.
 	Buffer2D<uint8_t> &firstImage = this->images.get(0);
 	firstImage.init(width, height);
-	Compression::decodeRLE(srcPtr + 12, width * height, Span<uint8_t>(firstImage.begin(), width * height));
+	if (!Compression::decodeRLE({ srcPtr + 12, compressedLength }, { firstImage.begin(), width * height })) return false;
 
 	// Make copies of the original frame for each update chunk.
 	for (int i = 1; i < imageCount; i++)
@@ -51,6 +55,7 @@ bool DFAFile::init(const char *filename)
 	// that's the full image.
 	for (uint32_t frameIndex = 1; frameIndex < imageCount; frameIndex++)
 	{
+		if (offset + 4 > static_cast<uint32_t>(src.getCount())) return false;
 		// Select the frame buffer at the current frame index.
 		Buffer2D<uint8_t> &image = this->images.get(frameIndex);
 
@@ -65,12 +70,15 @@ bool DFAFile::init(const char *filename)
 
 		for (uint32_t chunkIndex = 0; chunkIndex < chunkCount; ++chunkIndex)
 		{
+			if (offset + 4 > static_cast<uint32_t>(src.getCount())) return false;
 			const uint8_t *updateData = srcPtr + offset;
 			const uint16_t updateOffset = Bytes::getLE16(updateData);
 			const uint16_t updateCount = Bytes::getLE16(updateData + 2);
 
 			// Move the offset past the update header.
 			offset += 4;
+			if (offset + updateCount > static_cast<uint32_t>(src.getCount()) || updateOffset + updateCount > pixels)
+				return false;
 
 			uint8_t *imagePtr = image.begin();
 			for (uint32_t i = 0; i < updateCount; i++)

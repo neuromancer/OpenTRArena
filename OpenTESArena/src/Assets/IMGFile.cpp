@@ -118,6 +118,7 @@ bool IMGFile::init(const char *filename)
 	else
 	{
 		// Read header data.
+		if (src.getCount() < HeaderSize) return false;
 		xOffset = Bytes::getLE16(srcPtr);
 		yOffset = Bytes::getLE16(srcPtr + 2);
 		width = Bytes::getLE16(srcPtr + 4);
@@ -128,6 +129,12 @@ bool IMGFile::init(const char *filename)
 
 	// Read the .IMG's built-in palette if it has one.
 	const bool hasBuiltInPalette = (flags & 0x0100) != 0;
+	const uint32_t pixelCount = static_cast<uint32_t>(width) * height;
+	const bool headerless = isRaw || src.getCount() == 4096;
+	if (pixelCount == 0 || (headerless && pixelCount > static_cast<uint32_t>(src.getCount()))) return false;
+	if (!headerless && (HeaderSize + len + (hasBuiltInPalette ? 768 : 0) > src.getCount() ||
+		pixelCount > static_cast<uint32_t>(len) * 18)) return false;
+	this->palette.reset();
 	if (hasBuiltInPalette)
 	{
 		// Read the palette data.
@@ -180,13 +187,14 @@ bool IMGFile::init(const char *filename)
 		if ((flags & 0x00FF) == 0)
 		{
 			// Uncompressed .IMG with header.
+			if (len < pixelCount) return false;
 			makeImage(width, height, srcPtr + HeaderSize);
 		}
 		else if ((flags & 0x00FF) == 0x0004)
 		{
 			// Type 4 compression.
 			Buffer<uint8_t> decomp(width * height);
-			Compression::decodeType04(srcPtr + HeaderSize, srcPtr + HeaderSize + len, decomp);
+			if (!Compression::decodeType04(srcPtr + HeaderSize, srcPtr + HeaderSize + len, decomp)) return false;
 
 			// Create 32-bit image.
 			makeImage(width, height, decomp.begin());
@@ -196,7 +204,7 @@ bool IMGFile::init(const char *filename)
 			// Type 8 compression. Contains a 2 byte decompressed length after
 			// the header, so skip that (should be equivalent to width * height).
 			Buffer<uint8_t> decomp(width * height);
-			Compression::decodeType08(srcPtr + HeaderSize + 2, srcPtr + HeaderSize + len, decomp);
+			if (len < 2 || !Compression::decodeType08(srcPtr + HeaderSize + 2, srcPtr + HeaderSize + len, decomp)) return false;
 
 			// Create 32-bit image.
 			makeImage(width, height, decomp.begin());
