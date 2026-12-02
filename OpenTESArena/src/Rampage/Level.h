@@ -44,7 +44,7 @@ namespace Rampage
     struct Level
     {
         std::string name, info;
-        int number = 0, width = 0, height = 0, ceiling = -1;
+        int number = 0, floorCount = 0, width = 0, height = 0, ceiling = -1;
         int stairsUp = -1, stairsDown = -1;
         int ceilingUnits = 100, boxScale = 256;
         std::array<int, 16> boxSides{}, boxCaps{};
@@ -52,6 +52,7 @@ namespace Rampage
         double startX = 0.0, startY = 0.0;
         std::vector<uint16_t> floors, walls;
         uint64_t wallRevision = 0;
+        double elapsed = 0.0; // Time accumulated toward the next simulation tick.
         std::vector<Tile> tiles;
         std::unordered_map<int, Door> doors; // Indexed by MAP1 cell.
         std::array<std::string, 256> sounds;
@@ -71,9 +72,6 @@ namespace Rampage
         bool isDoor(int x, int y) const;
         bool blocksActor(int x, int y, double elevation = 0.0) const;
         void update(const Camera &player, double dt, EncounterEvents &events);
-
-      private:
-        double elapsed = 0.0;
     };
 
     Level loadLevel(std::optional<int> number = std::nullopt, const PlayerStats &stats = {},

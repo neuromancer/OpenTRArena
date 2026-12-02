@@ -93,12 +93,13 @@ namespace
         }
         const uint8_t *h = header.payload.data();
         level.number = requested.value_or(h[18] + 1);
+        level.floorCount = h[19];
         level.width = Bytes::getLE16(h + 21);
         level.height = Bytes::getLE16(h + 23);
         level.startX = Bytes::getLE16(h + 2) / 128.0;
         level.startY = Bytes::getLE16(h + 10) / 128.0;
         if (level.width < 1 || level.height < 1 || level.width > 128 || level.height > 128 ||
-            level.number < 1 || level.number > h[19] ||
+            level.number < 1 || level.number > level.floorCount ||
             !level.contains(static_cast<int>(level.startX), static_cast<int>(level.startY)))
         {
             throw std::runtime_error("Invalid level or spawn in GAME.MIF");
@@ -481,7 +482,10 @@ Rampage::Pickup Rampage::Level::pickupAt(int cell) const
     const uint16_t word = walls[cell];
     if ((word >> 8) != 0x80) return Pickup::None;
     const auto it = std::find(itemFlats.begin(), itemFlats.end(), word & 0xFF);
-    return it == itemFlats.end() ? Pickup::None : static_cast<Pickup>(it - itemFlats.begin());
+    const auto item = static_cast<Pickup>(it - itemFlats.begin());
+    if ((item >= Pickup::Shells && item <= Pickup::HighExplosive) ||
+        (item >= Pickup::MedPack && item <= Pickup::AccessCard)) return item;
+    return Pickup::None;
 }
 
 bool Rampage::Level::isDoor(int x, int y) const

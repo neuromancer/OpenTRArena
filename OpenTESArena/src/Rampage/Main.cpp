@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <numbers>
@@ -14,6 +15,7 @@
 #include "GameplayHud.h"
 #include "LevelRenderer.h"
 #include "Music.h"
+#include "SaveMenu.h"
 #include "../Assets/IMGFile.h"
 #include "../Assets/VOCFile.h"
 #include "../Audio/AudioManager.h"
@@ -142,7 +144,7 @@ namespace
                                           {{255, 97, 61, 20}, SDLK_e}, {{255, 117, 61, 20}, SDLK_o},
                                           {{255, 137, 61, 20}, SDLK_h}};
 
-    struct Game
+    struct Game : GameSession
     {
         AudioManager audio;
         VolumeControl music{159, 179, DefaultMusicVolume}, sound{169, 190, DefaultSoundVolume};
@@ -150,15 +152,41 @@ namespace
         Frame menu = loadMenu("MAINMENU.MNU");
         Frame setup = loadMenu("SETUP.MNU");
         Frame slots = loadMenu("LOADSAVE.MNU");
-        std::optional<Level> level;
-        std::unordered_map<int, ActorSystem::Defeated> defeatedOnFloor;
+        SaveMenu saveMenu;
         uint64_t levelGeneration = 0;
-        Camera camera{};
-        HudState hud;
         Screen screen = Screen::MainMenu, returnFromSetup = Screen::MainMenu, returnFromSlots = Screen::MainMenu;
-        int difficulty = Normal;
-        bool running = true, freeLook = false, touchingStair = false;
+        bool running = true, freeLook = false;
         std::string message;
+
+        explicit Game(const fs::path &saves) : saveMenu(saves) {}
+
+        void openSlots(SaveMenu::Mode mode)
+        {
+            if (mode == SaveMenu::Mode::Save && returnFromSetup != Screen::Level)
+            {
+                message = "Start a game before saving";
+                return;
+            }
+            returnFromSlots = screen;
+            saveMenu.open(mode);
+            screen = Screen::Slots;
+            message.clear();
+        }
+
+        void finishSlotAction(SaveMenu::Result result)
+        {
+            if (result == SaveMenu::Result::Back) back();
+            else if (result == SaveMenu::Result::Loaded)
+            {
+                ++levelGeneration;
+                screen = Screen::Level;
+                message.clear();
+                audio.stopSounds();
+                EncounterEvents events;
+                events.music = level->actors.combatMusic;
+                playEncounter(events);
+            }
+        }
 
         void newGame()
         {
@@ -209,8 +237,7 @@ namespace
                 newGame();
                 break;
             case Load:
-                returnFromSlots = screen;
-                screen = Screen::Slots;
+                openSlots(SaveMenu::Mode::Load);
                 break;
             case Settings:
                 returnFromSetup = screen;
@@ -222,7 +249,7 @@ namespace
             case Easy:
             case Normal:
             case Hard:
-                difficulty = action;
+                difficulty = action - Easy;
                 break;
             }
         }
@@ -364,8 +391,15 @@ namespace
                 else if (inside(x, y, {2, 3, 72, 20}))
                 {
                     audio.playSoundOneShot("CLICK.VOC");
-                    returnFromSlots = screen;
-                    screen = Screen::Slots;
+                    openSlots(SaveMenu::Mode::Load);
+                }
+                else if (inside(x, y, {78, 3, 73, 20}))
+                {
+                    openSlots(SaveMenu::Mode::Save);
+                }
+                else if (inside(x, y, {155, 3, 73, 20}))
+                {
+                    openSlots(SaveMenu::Mode::Delete);
                 }
                 else if (music.click(x, y) || sound.click(x, y))
                 {
@@ -374,21 +408,10 @@ namespace
                     audio.setSoundVolume(sound.gain());
                     audio.playSoundOneShot("CLICK.VOC");
                 }
-                else
-                {
-                    message = "Setup controls and saved games are pending";
-                }
             }
             else if (screen == Screen::Slots)
             {
-                if (inside(x, y, {111, 178, 86, 22}))
-                {
-                    back();
-                }
-                else
-                {
-                    message = "No saved games";
-                }
+                finishSlotAction(saveMenu.click({x, y}, *this));
             }
             else if (!useDoor())
             {
@@ -414,6 +437,10 @@ namespace
                     }
                 }
             }
+            else if (screen == Screen::Slots)
+            {
+                finishSlotAction(saveMenu.key(k, *this));
+            }
             else if (k == SDLK_ESCAPE)
             {
                 back();
@@ -438,9 +465,12 @@ namespace
             {
                 hud.showTarget = !hud.showTarget;
             }
-            else if ((screen == Screen::Setup || screen == Screen::Slots) && k == SDLK_RETURN)
+            else if (screen == Screen::Setup)
             {
-                back();
+                if (k == SDLK_RETURN) back();
+                else if (k == SDLK_l) openSlots(SaveMenu::Mode::Load);
+                else if (k == SDLK_s) openSlots(SaveMenu::Mode::Save);
+                else if (k == SDLK_d) openSlots(SaveMenu::Mode::Delete);
             }
         }
 
@@ -490,6 +520,7 @@ namespace
         std::optional<Screen> uploadedMenu;
         int uploadedDifficulty = -1;
         int uploadedVolumeRevision = -1;
+        unsigned uploadedSaveRevision = 0;
         Options options;
         bool modernInterface;
 
@@ -579,7 +610,8 @@ namespace
                 return;
             }
 
-            if (uploadedMenu != game.screen || uploadedDifficulty != game.difficulty || uploadedVolumeRevision != game.volumeRevision)
+            if (uploadedMenu != game.screen || uploadedDifficulty != game.difficulty ||
+                uploadedVolumeRevision != game.volumeRevision || uploadedSaveRevision != game.saveMenu.revision)
             {
                 auto texture = menuTexture.lockTexels();
                 if (!texture.isValid())
@@ -591,7 +623,7 @@ namespace
                 std::copy(art.begin(), art.end(), pixels.begin());
                 if (game.screen == Screen::MainMenu)
                 {
-                    const auto &r = MainButtons[game.difficulty].bounds;
+                    const auto &r = MainButtons[Easy + game.difficulty].bounds;
                     const uint32_t color = Color(89, 107, 161).toRGBA();
                     for (int x = r.x; x < r.x + r.w; ++x)
                     {
@@ -609,10 +641,12 @@ namespace
                     game.music.draw(pixels);
                     game.sound.draw(pixels);
                 }
+                else if (game.screen == Screen::Slots) game.saveMenu.draw(pixels);
                 menuTexture.unlockTexels();
                 uploadedMenu = game.screen;
                 uploadedDifficulty = game.difficulty;
                 uploadedVolumeRevision = game.volumeRevision;
+                uploadedSaveRevision = game.saveMenu.revision;
             }
             RenderElement2D element(menuTexture.get(), window.getLetterboxRect());
             UiDrawCommandList ui;
@@ -646,6 +680,8 @@ namespace
         int savedVolumeRevision = game.volumeRevision;
         bool focused = (SDL_GetWindowFlags(display.window.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
         bool captured = false;
+        bool enteringText = false;
+        SDL_StopTextInput();
         const auto syncMouse = [&]() {
             const bool wanted = display.modernInterface && focused && game.running &&
                                 game.screen == Screen::Level;
@@ -664,13 +700,24 @@ namespace
             SDL_Event e;
             while (SDL_PollEvent(&e))
             {
+                const bool wasPlaying = game.screen == Screen::Level && focused;
                 if (e.type == SDL_QUIT)
                 {
                     game.running = false;
                 }
-                else if (e.type == SDL_KEYDOWN && !e.key.repeat)
+                else if (e.type == SDL_KEYDOWN)
                 {
-                    game.key(e.key.keysym.sym);
+                    const auto key = e.key.keysym.sym;
+                    if (!e.key.repeat || (game.screen == Screen::Slots &&
+                        (key == SDLK_UP || key == SDLK_DOWN || key == SDLK_BACKSPACE))) game.key(key);
+                }
+                else if (e.type == SDL_TEXTINPUT && enteringText)
+                {
+                    game.saveMenu.text(e.text.text);
+                }
+                else if (e.type == SDL_MOUSEWHEEL && game.screen == Screen::Slots)
+                {
+                    game.saveMenu.scroll(e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? e.wheel.y : -e.wheel.y);
                 }
                 else if (e.type == SDL_WINDOWEVENT)
                 {
@@ -712,6 +759,14 @@ namespace
                     }
                 }
                 syncMouse();
+                if (!wasPlaying && focused && game.screen == Screen::Level) last = std::chrono::steady_clock::now();
+                const bool editing = focused && game.screen == Screen::Slots && game.saveMenu.editing();
+                if (editing != enteringText)
+                {
+                    if (editing) SDL_StartTextInput();
+                    else SDL_StopTextInput();
+                    enteringText = editing;
+                }
             }
             if (savedVolumeRevision != game.volumeRevision)
             {
@@ -892,7 +947,135 @@ namespace
         cross(98, 60, 0, 1);
     }
 
-    std::vector<uint32_t> checkOpening(Game &game, bool vulkan)
+    void checkSavedGames(Game &game, Display &display, const fs::path &directory)
+    {
+        const auto crossStair = [&]() {
+            game.camera = {97.8, 60.5, 0};
+            game.movePlayer(0, 0);
+            game.movePlayer(0.12, 0);
+        };
+        const auto touchSeeker = [&]() {
+            const auto &actors = game.level->actors.instances;
+            const auto it = std::find_if(actors.begin(), actors.end(), [](const auto &a) { return a.type == ActorType::Seeker; });
+            if (it == actors.end()) throw std::runtime_error("Missing Seeker for save check");
+            game.camera = {it->position.x / 128.0, it->position.y / 128.0, 0};
+            game.updateLevel(2 * ActorSystem::Tick);
+            if (!game.level->actors.defeated.any()) throw std::runtime_error("Seeker did not explode on contact");
+        };
+        crossStair();
+        touchSeeker();
+        const auto priorKills = game.level->actors.defeated;
+        crossStair();
+        touchSeeker();
+        game.camera = {16.5, 29.95, std::numbers::pi / 2};
+        game.movePlayer(0.12, 0);
+        game.camera = {18.15, 28.5, 0, 0.1};
+        if (!game.useDoor()) throw std::runtime_error("Could not start door for save check");
+        game.updateLevel(1.5 * ActorSystem::Tick, true);
+        game.fire();
+        game.key(SDLK_t);
+        game.key(SDLK_m);
+        const auto before = captureView(display, game);
+        const auto &actors = game.level->actors;
+        const int doorCell = 28 * game.level->width + 19;
+        if (game.level->number != 1 || actors.stats.accessThrough != 4 ||
+            game.level->pickupAt(30 * game.level->width + 16) != Pickup::None ||
+            actors.weaponAnimation.currentStateIndex != ActorSystem::Firing ||
+            game.level->doors.at(doorCell).stateType != VoxelDoorAnimationStateType::Opening)
+            throw std::runtime_error("Save check did not reach a mid-animation checkpoint");
+
+        game.key(SDLK_ESCAPE);
+        game.click(86, 10); // Setup > Save.
+        game.key(SDLK_RETURN);
+        game.saveMenu.text("Cancelled");
+        game.key(SDLK_ESCAPE);
+        if (!listSaves(directory).empty()) throw std::runtime_error("Cancelling created a save file");
+        game.click(35, 41); // << NEW FILE >>
+        game.saveMenu.text("Ground checkpoint");
+        game.key(SDLK_RETURN);
+        const auto slots = listSaves(directory);
+        if (slots.size() != 1 || slots[0].description != "Ground checkpoint" || slots[0].floor != 1 ||
+            slots[0].score != actors.stats.score) throw std::runtime_error("Incorrect save directory listing");
+        game.key(SDLK_ESCAPE);
+        game.key(SDLK_ESCAPE);
+
+        auto restart = std::make_unique<Game>(directory);
+        restart->freeLook = game.freeLook;
+        restart->key(SDLK_l);
+        const auto menu = captureView(display, *restart);
+        const auto hasText = [&](int x, int width) {
+            for (int y = 39; y < 46; ++y)
+            {
+                const auto row = menu.begin() + y * ScreenWidth;
+                if (std::any_of(row + x, row + x + width, [&](uint32_t color) { return color != row[27]; })) return true;
+            }
+            return false;
+        };
+        if (!hasText(29, 160) || !hasText(192, 16) || !hasText(244, 30))
+            throw std::runtime_error("Incomplete save description, floor or score in the retail menu");
+        restart->key(SDLK_RETURN);
+        if (restart->screen != Screen::Level || restart->defeatedOnFloor.at(2) != priorKills ||
+            restart->level->actors.defeated != actors.defeated || restart->level->walls != game.level->walls ||
+            restart->level->actors.random.getSeed() != actors.random.getSeed() ||
+            captureView(display, *restart) != before)
+            throw std::runtime_error("Loading from the main menu did not restore the saved game");
+
+        // Check the next ticks as well as the first frame, including RNG and animation clocks.
+        for (int i = 0; i < 10; ++i)
+        {
+            game.updateLevel(ActorSystem::Tick, true);
+            restart->updateLevel(ActorSystem::Tick, true);
+        }
+        const auto reference = directory / "reference";
+        const auto bytes = [](const fs::path &file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        saveGame(directory, reference, "Later checkpoint", *restart);
+        game.key(SDLK_ESCAPE);
+        game.key(SDLK_s);
+        game.key(SDLK_DOWN);
+        game.key(SDLK_RETURN);
+        game.saveMenu.text("Later checkpoint");
+        game.key(SDLK_RETURN);
+        game.key(SDLK_n);
+        if (listSaves(directory).at(0).description != "Ground checkpoint")
+            throw std::runtime_error("Cancelling an overwrite changed the save");
+        game.key(SDLK_RETURN);
+        game.saveMenu.text("Later checkpoint");
+        game.key(SDLK_RETURN);
+        game.key(SDLK_y);
+        if (bytes(slots[0].file) != bytes(reference)) throw std::runtime_error("Resumed simulation diverged after loading");
+
+        const auto broken = directory / "GAME0.rsg";
+        fs::copy_file(reference, broken);
+        fs::resize_file(broken, fs::file_size(broken) / 2);
+        game.key(SDLK_ESCAPE);
+        game.key(SDLK_l);
+        const auto generation = game.levelGeneration;
+        const auto ticks = game.level->actors.ticks;
+        game.key(SDLK_RETURN);
+        if (game.screen != Screen::Slots || game.levelGeneration != generation || game.level->actors.ticks != ticks)
+            throw std::runtime_error("A truncated file replaced the active game");
+        game.key(SDLK_DOWN);
+        game.key(SDLK_RETURN);
+        if (game.screen != Screen::Level || game.levelGeneration != generation + 1)
+            throw std::runtime_error("Could not load a valid slot after a damaged one");
+        game.key(SDLK_ESCAPE);
+        game.click(159, 8); // Setup > Delete.
+        game.click(36, 41);
+        game.click(180, 115); // Cancel.
+        if (!fs::exists(broken)) throw std::runtime_error("Cancelling a deletion removed the save");
+        game.click(36, 41);
+        game.click(83, 115); // Confirm.
+        game.key(SDLK_RETURN);
+        game.key(SDLK_y);
+        if (!listSaves(directory).empty()) throw std::runtime_error("Confirmed deletion left a save in the slot list");
+        fs::remove(reference);
+        game.newGame();
+    }
+
+    std::vector<uint32_t> checkOpening(Game &game, bool vulkan, const fs::path &saves)
     {
         Display display(vulkan, true);
         game.freeLook = display.modernInterface;
@@ -970,19 +1153,20 @@ namespace
         checkDoor(game, display, {19, 28}, ArenaDoorType::Swinging);
         checkDoor(game, display, {14, 34}, ArenaDoorType::Sliding);
         checkLevelInteractions(game, display);
+        checkSavedGames(game, display, saves);
         return opening;
     }
 
-    void checkRenderers(Game &game, bool modern)
+    void checkRenderers(Game &game, bool modern, const fs::path &saves)
     {
         if (!modern)
         {
             SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
         }
-        const auto software = checkOpening(game, false);
+        const auto software = checkOpening(game, false, saves);
         if (modern)
         {
-            const auto gpu = checkOpening(game, true);
+            const auto gpu = checkOpening(game, true, saves);
             constexpr uint32_t rgb = Color(255, 255, 255, 0).toRGBA();
             size_t matches = 0;
             for (size_t i = 0; i < gpu.size(); ++i)
@@ -996,7 +1180,7 @@ namespace
                 throw std::runtime_error("Vulkan opening differs from the software renderer (" +
                                          std::to_string(percent) + "% match)");
             }
-            std::cout << "Vulkan menu, opening, doors, stairs, pickups and mouselook verified (" << percent
+            std::cout << "Vulkan menu, opening, doors, stairs, pickups, saves and mouselook verified (" << percent
                       << "% reference pixels match)\n";
         }
     }
@@ -1083,13 +1267,31 @@ namespace
         }
         return exeDir / "gamedata/full";
     }
+
+    struct SaveCheckDirectory
+    {
+        fs::path path;
+        SaveCheckDirectory()
+        {
+            auto id = std::chrono::steady_clock::now().time_since_epoch().count();
+            do
+            {
+                path = fs::temp_directory_path() / ("opentrarena-save-check-" + std::to_string(id++));
+            } while (!fs::create_directory(path));
+        }
+        ~SaveCheckDirectory()
+        {
+            std::error_code ec;
+            fs::remove_all(path, ec);
+        }
+    };
 } // namespace
 
 int main(int argc, char **argv)
 {
     try
     {
-        fs::path path;
+        fs::path path, saves;
         bool check = false, modern = false;
         for (int i = 1; i < argc; ++i)
         {
@@ -1102,11 +1304,18 @@ int main(int argc, char **argv)
             {
                 modern = true;
             }
+            else if (arg == "--saves-dir")
+            {
+                if (++i == argc || std::string_view(argv[i]).starts_with("--"))
+                    throw std::runtime_error("--saves-dir needs a directory");
+                saves = argv[i];
+            }
             else if (arg == "--help")
             {
-                std::cout << "Usage: rampage [--modern] [--check] [full-CD directory]\n"
+                std::cout << "Usage: rampage [--modern] [--check] [--saves-dir DIR] [full-CD directory]\n"
                              "  --modern   Use Vulkan and capture the mouse for free look in the level.\n"
-                             "  --check    Verify the retail menu, gameplay, floor transitions and audio, then exit.\n";
+                             "  --check    Verify the retail menu, gameplay, saves and audio, then exit.\n"
+                             "  --saves-dir DIR   Store saved games in this directory.\n";
                 return 0;
             }
             else if (path.empty() && !arg.starts_with("-"))
@@ -1115,7 +1324,7 @@ int main(int argc, char **argv)
             }
             else
             {
-                throw std::runtime_error("Usage: rampage [--modern] [--check] [full-CD directory]");
+                throw std::runtime_error("Usage: rampage [--modern] [--check] [--saves-dir DIR] [full-CD directory]");
             }
         }
         if (path.empty())
@@ -1128,11 +1337,20 @@ int main(int argc, char **argv)
                                      path.string());
         }
         VFS::Manager::get().initialize(path.string());
-        auto game = std::make_unique<Game>();
+        std::optional<SaveCheckDirectory> scratch;
+        if (check) saves = scratch.emplace().path;
+        else if (saves.empty())
+        {
+            std::unique_ptr<char, decltype(&SDL_free)> pref(SDL_GetPrefPath("OpenTRArena", "saves"), SDL_free);
+            if (!pref) throw std::runtime_error(std::string("Cannot locate the save directory: ") + SDL_GetError());
+            saves = pref.get();
+        }
+        auto game = std::make_unique<Game>(saves);
         if (check)
         {
             checkAudio();
-            checkRenderers(*game, modern);
+            checkRenderers(*game, modern, saves);
+            std::cout << "Save, resume, overwrite, delete and damaged-file recovery verified\n";
             const auto &l = *game->level;
             std::cout << l.name << " | " << l.info << " | " << l.width << "x" << l.height << " | spawn " << l.startX
                       << "," << l.startY << " | " << l.placements.size() << " flats | " << l.actors.instances.size() << " enemies"

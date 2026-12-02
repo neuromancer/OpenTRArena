@@ -31,6 +31,8 @@ add_executable(rampage
     ${src}/Rampage/Music.cpp
     ${src}/Rampage/Level.cpp
     ${src}/Rampage/LevelRenderer.cpp
+    ${src}/Rampage/SaveGame.cpp
+    ${src}/Rampage/SaveMenu.cpp
     ${src}/Rampage/Scene.cpp
     ${src}/Assets/CFAFile.cpp
     ${src}/Assets/DFAFile.cpp

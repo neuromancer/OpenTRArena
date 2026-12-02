@@ -3,7 +3,7 @@
 #include <array>
 #include <bitset>
 #include <optional>
-#include <string_view>
+#include <string>
 #include <vector>
 
 #include "../Entities/EntityAnimationInstance.h"
@@ -61,7 +61,7 @@ namespace Rampage
 
     struct PickupNotice
     {
-        std::string_view text;
+        std::string text;
         int color = 14;
         bool operator==(const PickupNotice &) const = default;
     };
@@ -90,6 +90,8 @@ namespace Rampage
         PlayerStats stats;
         uint64_t ticks = 0;
         WeaponAnimationInstance weaponAnimation;
+        int combatMusic = 0;
+        ArenaRandom random{static_cast<uint32_t>(Random().next()) | 1u}; // Retail seeds from the clock, always odd.
 
         ActorSystem();
         void spawn(ActorType type, int x, int y);
@@ -101,12 +103,9 @@ namespace Rampage
         void fire(const Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
 
       private:
-        ArenaRandom random{static_cast<uint32_t>(Random().next()) |
-                           1u}; // Retail 70a4 seeds from the clock, always odd.
         std::vector<Int2> waypoints;
         Int2 waypointOrigin{-1, -1};
         uint64_t waypointWallRevision = 0;
-        bool inCombat = false;
 
         void moveEnemy(const Level &level, Actor &actor, Int2 player, int distance, EncounterEvents &events);
         std::optional<Int2> chooseWaypoint(const Level &level, const Actor &actor, Int2 player, bool evade);

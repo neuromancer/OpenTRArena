@@ -249,13 +249,13 @@ int Rampage::PlayerStats::totalArmor() const
 Rampage::PickupNotice Rampage::ActorSystem::takeItem(Pickup item, int floor)
 {
     // Retail 0d94 dispatches on the INF *ITEM number. Ammo rolls include both endpoints.
-    const auto heal = [&](int amount, std::string_view text) -> PickupNotice {
+    const auto heal = [&](int amount, const char *text) -> PickupNotice {
         if (stats.health >= 100) return {};
         stats.health = std::min(100, stats.health + amount);
         stats.score += 50 * (floor - 1);
         return {text, 2};
     };
-    const auto repair = [&](int amount, std::string_view text) -> PickupNotice {
+    const auto repair = [&](int amount, const char *text) -> PickupNotice {
         if (stats.armor == PlayerStats::MaxArmor) return {};
         for (size_t i = 0; i < stats.armor.size(); ++i)
         {
@@ -484,10 +484,10 @@ void Rampage::ActorSystem::step(const Level &level, const Camera &camera, Encoun
             moveEnemy(level, actor, player, range, events);
         }
     }
-    if (contact != inCombat)
+    if (contact != (combatMusic != 0))
     {
-        events.music = contact ? 1 + random.next(4) : 0;
-        inCombat = contact;
+        combatMusic = contact ? 1 + random.next(4) : 0;
+        events.music = combatMusic;
     }
     ++ticks;
     weaponAnimation.update(Tick);
