@@ -90,27 +90,30 @@ namespace
 Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level)
 {
     loadHudFont(font);
-    constexpr char raiseFile[] = "UPBERTA.CFA", muzzleFile[] = "MUZBERTA.CFA";
-    CFAFile raise, muzzle;
-    const auto &counts = ActorSystem::BerettaFrameCounts;
-    if (!raise.init(raiseFile) || !muzzle.init(muzzleFile) || raise.getImageCount() != counts[ActorSystem::Raising] ||
-        muzzle.getImageCount() != counts[ActorSystem::Ready] + counts[ActorSystem::Firing])
+    for (size_t i = 0; i < Weapons.size(); ++i)
     {
-        throw std::runtime_error("Invalid retail Beretta animation");
+        const auto &gun = Weapons[i];
+        auto &art = weaponArt[i];
+        CFAFile raise, muzzle;
+        const auto load = [&](CFAFile &clip, const char *name, int count, std::vector<ScopedUiTextureRef> &textures) {
+            if (!clip.init(name) || clip.getImageCount() != count)
+                throw std::runtime_error(std::string("Invalid retail weapon animation ") + name);
+            for (int j = 0; j < count; ++j)
+                textures.emplace_back(makeTexture(renderer, clip.getWidth(), clip.getHeight(), clip.getPixels(j), &level.palette));
+        };
+        load(raise, gun.raiseFile, gun.raiseFrames, art.raise);
+        load(muzzle, gun.muzzleFile, 1 + gun.firingFrames, art.muzzle);
+        const auto state = [&](const std::string &name, const CFAFile &clip, const char *file, int first, int count, int step) {
+            const int index = art.definition.addState(name.c_str(), count * ActorSystem::Tick);
+            for (int j = 0; j < count; ++j)
+                art.definition.addFrame(index, TextureAsset(file, first + j * step), clip.getWidth(), clip.getHeight(),
+                                        clip.getXOffset(), clip.getYOffset());
+        };
+        state(WeaponAnimationUtils::STATE_UNSHEATHING, raise, gun.raiseFile, 0, gun.raiseFrames, 1);
+        state(WeaponAnimationUtils::STATE_IDLE, muzzle, gun.muzzleFile, 0, 1, 1);
+        state(WeaponAnimationUtils::STATE_FIRING, muzzle, gun.muzzleFile, 1, gun.firingFrames, 1);
+        state(WeaponAnimationUtils::STATE_SHEATHING, raise, gun.raiseFile, gun.raiseFrames - 1, gun.raiseFrames, -1);
     }
-    const auto addState = [&](const std::string &name, const CFAFile &clip, const char *file, int first, int count) {
-        const int state = weapon.addState(name.c_str(), count * ActorSystem::Tick);
-        const int w = clip.getWidth(), h = clip.getHeight();
-        for (int i = first; i < first + count; ++i)
-        {
-            weapon.addFrame(state, TextureAsset(file, i), w, h, clip.getXOffset(), clip.getYOffset());
-            weaponTextures.emplace_back(makeTexture(renderer, w, h, clip.getPixels(i), &level.palette));
-        }
-    };
-    // Retail 2e8a uses muzzle frame 0 at rest and frames 1 through 3 for a shot.
-    addState(WeaponAnimationUtils::STATE_UNSHEATHING, raise, raiseFile, 0, counts[ActorSystem::Raising]);
-    addState(WeaponAnimationUtils::STATE_IDLE, muzzle, muzzleFile, 0, counts[ActorSystem::Ready]);
-    addState(WeaponAnimationUtils::STATE_FIRING, muzzle, muzzleFile, 1, counts[ActorSystem::Firing]);
     IMGFile image;
     if (!image.init("TARGET.IMG"))
     {
@@ -200,15 +203,16 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
     const std::array counts = {stats.score, stats.ammunition, stats.shells,
                                stats.scatter, stats.concussion, stats.highExplosive};
     const bool access = level.requiresAccessCard() && stats.accessThrough >= level.number;
-    if (counts != lastReadouts || access != lastAccess || state.notice != lastNotice)
+    const bool automatic = actors.weapon.info().automatic;
+    if (counts != lastReadouts || access != lastAccess || automatic != lastAutomatic || state.notice != lastNotice)
     {
         auto pixels = clearTexture(readouts);
         label(pixels, font, 5, 4, level.name, pal[4]);
         constexpr const char *names[] = {"SCORE: ", "AMMO: ", "SHEL: ", "SCAT: ", "CONC: ", "HIEX: "};
+        const std::array colors = {4, automatic ? 14 : 4, 8, 8, 8, 8};
         for (size_t i = 0; i < counts.size(); ++i)
         {
-            label(pixels, font, 5, 10 + static_cast<int>(i) * 6, names[i] + std::to_string(counts[i]),
-                  pal[i <= 1 ? 4 : 8]);
+            label(pixels, font, 5, 10 + static_cast<int>(i) * 6, names[i] + std::to_string(counts[i]), pal[colors[i]]);
         }
         if (access) label(pixels, font, 10, 52, "ACCESS", pal[4]);
         if (!state.notice.text.empty())
@@ -220,6 +224,7 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         readouts.unlockTexels();
         lastReadouts = counts;
         lastAccess = access;
+        lastAutomatic = automatic;
         lastNotice = state.notice;
     }
 
@@ -252,8 +257,9 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         dest.y += dy;
         elements.emplace_back(texture.get(), dest);
     };
-    const int gun = WeaponAnimationUtils::getFrameIndex(actors.weaponAnimation, weapon);
-    const auto &frame = weapon.frames[gun];
+    const auto &gun = actors.weapon;
+    const auto &art = weaponArt[static_cast<size_t>(gun.type)];
+    const auto &frame = art.definition.frames[WeaponAnimationUtils::getFrameIndex(gun.animation, art.definition)];
     Int2 gunAt(frame.xOffset, frame.yOffset);
     if (state.walking)
     {
@@ -261,9 +267,11 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         constexpr int bobY[] = {1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1, 0};
         gunAt = gunAt + Int2(bobX[state.bobPhase], bobY[state.bobPhase]);
     }
-    add(weaponTextures[gun], gunAt, 0, bottom);
+    const int pose = gun.animation.currentStateIndex;
+    const auto &clip = pose == EquippedWeapon::Raising || pose == EquippedWeapon::Lowering ? art.raise : art.muzzle;
+    add(clip[frame.textureAsset.index], gunAt, 0, bottom);
 
-    ScannerView view{std::nullopt, -1, 0};
+    ScannerView view{std::nullopt, -1, 0, gun.type};
     if (state.showTarget && state.target >= 0)
     {
         const auto &target = actors.instances[state.target];
@@ -300,7 +308,7 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
             }
             label(pixels, font, 9, 65, target.type == ActorType::Skimmer ? "Skimmer" : "Seeker", pal[4]);
         }
-        label(pixels, font, 30, 83, "Beretta", pal[4]);
+        label(pixels, font, 30, 83, gun.info().name, pal[4]);
         scanner.unlockTexels();
         lastScanner = view;
     }

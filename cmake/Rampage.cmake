@@ -28,6 +28,7 @@ add_executable(rampage
     ${src}/Rampage/Main.cpp
     ${src}/Rampage/Actors.cpp
     ${src}/Rampage/GameplayHud.cpp
+    ${src}/Rampage/MenuArt.cpp
     ${src}/Rampage/Music.cpp
     ${src}/Rampage/Level.cpp
     ${src}/Rampage/LevelRenderer.cpp
@@ -35,6 +36,7 @@ add_executable(rampage
     ${src}/Rampage/SaveMenu.cpp
     ${src}/Rampage/Scene.cpp
     ${src}/Assets/CFAFile.cpp
+    ${src}/Assets/CIFFile.cpp
     ${src}/Assets/DFAFile.cpp
     ${src}/Assets/Compression.cpp
     ${src}/Assets/IMGFile.cpp

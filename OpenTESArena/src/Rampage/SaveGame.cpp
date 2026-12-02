@@ -17,7 +17,8 @@ namespace
     namespace fs = std::filesystem;
     using namespace Rampage;
 
-    constexpr std::string_view Magic = "OpenTRArena save 1\n";
+    constexpr std::string_view Magic = "OpenTRArena save ";
+    constexpr int SaveVersion = 2;
 
     void require(bool valid)
     {
@@ -60,6 +61,7 @@ namespace
     struct Input
     {
         std::istringstream stream;
+        int version;
         explicit Input(const fs::path &file)
         {
             std::ifstream in(file, std::ios::binary | std::ios::ate);
@@ -69,11 +71,15 @@ namespace
             std::string bytes(static_cast<size_t>(size), '\0');
             in.seekg(0);
             require(bool(in.read(bytes.data(), size)));
-            if (!bytes.starts_with(Magic)) throw std::runtime_error("Unknown save format");
-            const size_t end = bytes.find('\n', Magic.size());
+            const size_t headerEnd = bytes.find('\n');
+            if (!bytes.starts_with(Magic) || headerEnd == std::string::npos) throw std::runtime_error("Unknown save format");
+            const auto parsed = std::from_chars(bytes.data() + Magic.size(), bytes.data() + headerEnd, version);
+            if (parsed.ec != std::errc{} || parsed.ptr != bytes.data() + headerEnd || version < 1 || version > SaveVersion)
+                throw std::runtime_error("Unknown save version");
+            const size_t end = bytes.find('\n', headerEnd + 1);
             require(end != std::string::npos);
             uint32_t hash;
-            const auto result = std::from_chars(bytes.data() + Magic.size(), bytes.data() + end, hash);
+            const auto result = std::from_chars(bytes.data() + headerEnd + 1, bytes.data() + end, hash);
             require(result.ec == std::errc{} && result.ptr == bytes.data() + end);
             bytes.erase(0, end + 1);
             require(checksum(bytes) == hash);
@@ -142,8 +148,10 @@ namespace
         out.fields(level.info, level.width, level.height, level.floorCount, actors.instances.size(), level.doors.size());
         playerFields(out, game);
         out.fields(level.elapsed, actors.ticks, actors.random.getSeed(), actors.combatMusic);
-        writeAnimation(out, actors.weaponAnimation);
-        out.fields(actors.weaponAnimation.nextStateIndex);
+        out.fields(actors.stats.weapons, actors.stats.vtecParts, static_cast<int>(actors.weapon.type),
+                   static_cast<int>(actors.weapon.next));
+        writeAnimation(out, actors.weapon.animation);
+        out.fields(actors.weapon.animation.nextStateIndex);
         for (int floor = 1; floor <= level.floorCount; ++floor)
         {
             const auto it = game.defeatedOnFloor.find(floor);
@@ -234,7 +242,7 @@ void Rampage::saveGame(const fs::path &directory, const fs::path &destination, c
     const auto file = pending.temporary / "state";
     std::ofstream out(file, std::ios::binary);
     out.imbue(std::locale::classic());
-    out << Magic << checksum(payload) << '\n' << payload;
+    out << Magic << SaveVersion << '\n' << checksum(payload) << '\n' << payload;
     out.close();
     if (!out) throw std::runtime_error("Could not write save file");
     fs::rename(file, destination.empty() ? pending.newSlot : destination);
@@ -272,10 +280,23 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
     in.fields(level.elapsed, actors.ticks, seed, actors.combatMusic);
     require(level.elapsed >= 0 && level.elapsed < ActorSystem::Tick && actors.combatMusic >= 0 && actors.combatMusic <= 4);
     actors.random.srand(seed);
-    auto &weapon = actors.weaponAnimation;
+    if (in.version >= 2)
+    {
+        int current, next;
+        in.fields(actors.stats.weapons, actors.stats.vtecParts, current, next);
+        const auto owned = [&](int type) {
+            return type >= 0 && type < static_cast<int>(Weapons.size()) && s.weapons.test(type);
+        };
+        require(owned(static_cast<int>(WeaponType::Beretta)) && owned(current) && owned(next));
+        actors.weapon = EquippedWeapon(static_cast<WeaponType>(current));
+        actors.weapon.next = static_cast<WeaponType>(next);
+    }
+    auto &weapon = actors.weapon.animation;
     readAnimation(in, weapon);
     in.fields(weapon.nextStateIndex);
-    require(weapon.nextStateIndex >= -1 && weapon.nextStateIndex < weapon.stateCount);
+    constexpr int nextStates[] = {EquippedWeapon::Ready, -1, EquippedWeapon::Ready, EquippedWeapon::Raising};
+    require(weapon.nextStateIndex == nextStates[weapon.currentStateIndex]);
+    require((weapon.currentStateIndex == EquippedWeapon::Lowering) == (actors.weapon.type != actors.weapon.next));
     for (int floor = 1; floor <= floorCount; ++floor)
     {
         ActorSystem::Defeated bits;
@@ -288,7 +309,10 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
     in.fields(nextPickup);
     for (int cell = 0; cell < static_cast<int>(level.walls.size()); ++cell)
     {
-        if (level.pickupAt(cell) == Pickup::None) continue;
+        const Pickup item = level.pickupAt(cell);
+        if (item == Pickup::None) continue;
+        // Version 1 listed only supplies and cards. Its other map objects are still at their retail placements.
+        if (in.version == 1 && (item == Pickup::Uzi || isVtecPart(item))) continue;
         if (cell == nextPickup) in.fields(nextPickup);
         else level.walls[cell] = 0;
     }

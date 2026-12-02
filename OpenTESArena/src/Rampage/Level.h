@@ -71,7 +71,7 @@ namespace Rampage
         Pickup pickupAt(int cell) const;
         bool isDoor(int x, int y) const;
         bool blocksActor(int x, int y, double elevation = 0.0) const;
-        void update(const Camera &player, double dt, EncounterEvents &events);
+        void update(const Camera &player, double dt, EncounterEvents &events, bool freeLook = false, bool triggerHeld = false);
     };
 
     Level loadLevel(std::optional<int> number = std::nullopt, const PlayerStats &stats = {},

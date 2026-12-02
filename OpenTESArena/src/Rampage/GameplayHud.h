@@ -13,10 +13,10 @@ namespace Rampage
         PickupNotice notice;
         double noticeSeconds = 0.0;
 
-        void showNotice(PickupNotice value)
+        void showNotice(PickupNotice value, int ticks = 10)
         {
             notice = value;
-            noticeSeconds = 10 * ActorSystem::Tick;
+            noticeSeconds = ticks * ActorSystem::Tick;
         }
     };
 
@@ -44,16 +44,21 @@ namespace Rampage
         {
             std::optional<MapView> map;
             int target, health;
+            WeaponType weapon;
             bool operator==(const ScannerView &) const = default;
         };
+        struct WeaponArt
+        {
+            WeaponAnimationDefinition definition;
+            std::vector<ScopedUiTextureRef> raise, muzzle;
+        };
         FontDefinition font;
-        WeaponAnimationDefinition weapon;
-        std::vector<ScopedUiTextureRef> weaponTextures;
+        std::array<WeaponArt, Weapons.size()> weaponArt;
         Picture targetFrame;
         std::array<std::vector<Picture>, 2> portraits;
         ScopedUiTextureRef readouts, vitals, scanner;
         std::optional<std::array<int, 6>> lastReadouts;
-        bool lastAccess = false;
+        bool lastAccess = false, lastAutomatic = false;
         PickupNotice lastNotice;
         std::optional<Int2> lastVitals;
         std::optional<ScannerView> lastScanner;

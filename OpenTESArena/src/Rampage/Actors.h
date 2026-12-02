@@ -53,11 +53,43 @@ namespace Rampage
         int music = -1;          // Zero resumes exploration, 1..4 select a combat cue.
     };
 
+    enum class WeaponType { Beretta, Uzi };
+
+    struct WeaponInfo
+    {
+        const char *name, *raiseFile, *muzzleFile;
+        int raiseFrames, firingFrames, minDamage, maxDamage, sound;
+        bool automatic;
+    };
+
+    // The retail weapon table at DS:35f1 and the associated CFA frame counts.
+    inline constexpr std::array<WeaponInfo, 2> Weapons = {{
+        {"Beretta", "UPBERTA.CFA", "MUZBERTA.CFA", 5, 3, 20, 50, 0, false},
+        {"Uzi 9mm", "UPUZI.CFA", "MUZUZI.CFA", 5, 2, 30, 60, 1, true}
+    }};
+
+    struct EquippedWeapon
+    {
+        enum State { Raising, Ready, Firing, Lowering };
+        WeaponType type, next;
+        WeaponAnimationInstance animation;
+
+        explicit EquippedWeapon(WeaponType type = WeaponType::Beretta);
+        const WeaponInfo &info() const { return Weapons[static_cast<size_t>(type)]; }
+        void lowerTo(WeaponType nextWeapon);
+        void update();
+    };
+
     enum class Pickup
     {
-        None, Shells = 7, Bullets, Scatter, Concussion, HighExplosive,
-        MedPack = 19, RepairPack, MedKit, RepairKit, Stimstick, Quickfix, AccessCard
+        None, Uzi, Shells = 7, Bullets, Scatter, Concussion, HighExplosive,
+        MedPack = 19, RepairPack, MedKit, RepairKit, Stimstick, Quickfix, AccessCard,
+        FirstVtecPart = 26, LastVtecPart = 39
     };
+
+    constexpr bool isVtecPart(Pickup item) { return item >= Pickup::FirstVtecPart && item <= Pickup::LastVtecPart; }
+    constexpr int VtecPartCount = static_cast<int>(Pickup::LastVtecPart) - static_cast<int>(Pickup::FirstVtecPart) + 1;
+    using VtecParts = std::bitset<VtecPartCount>;
 
     struct PickupNotice
     {
@@ -73,13 +105,13 @@ namespace Rampage
         std::array<int, 10> armor = MaxArmor;
         int health = 100, ammunition = 643, shells = 46, scatter = 14, concussion = 17, highExplosive = 34;
         int score = 0, accessThrough = 0;
+        std::bitset<Weapons.size()> weapons{1}; // Start with the Beretta.
+        VtecParts vtecParts;
         int totalArmor() const;
     };
 
     struct ActorSystem
     {
-        enum WeaponState { Raising, Ready, Firing };
-        static constexpr std::array<int, 3> BerettaFrameCounts = {5, 1, 3};
         // G.EXE advances actors once per two BIOS timer ticks in the default game loop.
         static constexpr double Tick = 2.0 * 65536.0 / 1193182.0;
         static constexpr int Units = 128;
@@ -89,17 +121,17 @@ namespace Rampage
         Defeated defeated;
         PlayerStats stats;
         uint64_t ticks = 0;
-        WeaponAnimationInstance weaponAnimation;
+        EquippedWeapon weapon;
         int combatMusic = 0;
         ArenaRandom random{static_cast<uint32_t>(Random().next()) | 1u}; // Retail seeds from the clock, always odd.
 
-        ActorSystem();
         void spawn(ActorType type, int x, int y);
         ActorView view(const Actor &actor, Int2 player) const;
-        PickupNotice takeItem(Pickup item, int floor);
+        std::optional<PickupNotice> takeItem(Pickup item, int floor);
+        void selectWeapon(WeaponType type);
         bool occupiesCell(Int2 cell) const;
         int aimedActor(const Level &level, const Camera &camera, bool freeLook) const;
-        void step(const Level &level, const Camera &camera, EncounterEvents &events);
+        void step(const Level &level, const Camera &camera, EncounterEvents &events, bool freeLook, bool triggerHeld);
         void fire(const Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
 
       private:
@@ -111,5 +143,6 @@ namespace Rampage
         std::optional<Int2> chooseWaypoint(const Level &level, const Actor &actor, Int2 player, bool evade);
         void hitPlayer(int power);
         void destroy(Actor &actor, bool contact, EncounterEvents &events);
+        bool fireRound(const Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
     };
 } // namespace Rampage

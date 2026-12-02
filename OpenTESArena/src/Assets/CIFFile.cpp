@@ -21,6 +21,7 @@ namespace
 		{ "MARBLE.CIF", { 9, Int2(3, 3) } },
 		{ "MARBLE2.CIF", { 9, Int2(3, 3) } },
 		{ "PARCH.CIF", { 9, Int2(20, 20) } },
+		{ "PART8X8.CIF", { 9, Int2(8, 8) } },
 		{ "SCROLL.CIF", { 9, Int2(20, 20) } }
 	};
 }
@@ -162,6 +163,7 @@ bool CIFFile::init(const char *filename)
 	{
 		// Uncompressed raw .CIF.
 		const int imageCount = rawOverrideIter->second.first;
+		if (src.getCount() < imageCount * len) return false;
 
 		for (int i = 0; i < imageCount; i++)
 		{

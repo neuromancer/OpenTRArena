@@ -2,13 +2,15 @@
 
 OpenTRArena is a native port of Bethesda’s *The Terminator: Rampage*. It uses OpenTESArena’s Vulkan and software renderers with the full retail game's maps, textures, sprites, and menus. **New Game** opens **Cyberdyne Ground Level**. [Upstream OpenTESArena](https://github.com/afritz1/OpenTESArena)
 
-The ground level has 49 Skimmers and 51 Seekers at their retail map locations. Skimmers turn to fire and change position. Seekers pursue you and explode on contact. Both can be destroyed with the starting Beretta. Additional enemy types, weapons, and the final objective are still in development.
+The ground level has 49 Skimmers and 51 Seekers at their retail map locations. Skimmers turn to fire and change position. Seekers pursue you and explode on contact. You start with a Beretta and can find an Uzi 9mm on floor 2. Both weapons use the same bullets. A tap fires a two-round Uzi burst, and holding the trigger keeps it firing.
 
 The gameplay HUD shows the floor name, score, and ammunition at the upper left. The green **H** and blue **A** bars show health and armor. The lower-right map displays your position and heading. Aim at an enemy to see its identification, portrait, and remaining health.
 
 The first door straight ahead of the spawn swings inward. The ground level also has sliding doors. After you open a door, it stays open within two map cells and closes automatically when you move away.
 
-Walk over ammunition, medical supplies, and armor repairs to collect them. Face a stairwell or elevator and walk forward into it to change floors. The two ground-level exits are at map coordinates **(98, 60)** and **(39, 98)**. Sublevels 4 through 23 each require their own access card to descend. The HUD shows **ACCESS** once you have clearance. You keep your health, armor, ammunition, and score when you backtrack.
+Walk over ammunition, medical supplies, and armor repairs to collect them. Face a stairwell or elevator and walk forward into it to change floors. The two ground-level exits are at map coordinates **(98, 60)** and **(39, 98)**. Sublevels 4 through 23 each require their own access card to descend. The HUD shows **ACCESS** once you have clearance.
+
+On floor 2 you can pick up the Uzi at **(90, 70)** and V-Tec component 12, **Power Couplings**, at **(82, 69)**. The Uzi equips automatically. Finding a new component opens the retail schematic and highlights the part. NeuroScan announces whether each floor contains a component. You keep your weapons and components when you change floors. Later weapons, PPC assembly, additional enemy types, and the final objective are still in development.
 
 ## Build and play
 
@@ -34,7 +36,9 @@ Both modes play the retail intro music at the main menu and the exploration them
 | Walk / strafe | W and S or Up and Down / A and D |
 | Look / run | Mouse in modern mode, Left and Right to turn / hold left Shift |
 | Open a nearby door | E, Space, or left click |
-| Fire the Beretta | Ctrl, or left click when not opening a door |
+| Select Beretta / Uzi | F1 / F2 |
+| Fire | Ctrl, or left click when not opening a door. Hold for automatic Uzi fire |
+| View V-Tec schematic / component list | V during play / F1 in the schematic |
 | Toggle the map / target identification | M / T |
 | Release the mouse and open setup | Esc or Tab |
 | Save / load / delete a game | S / L / D in Setup, or L at the main menu to load |
@@ -44,7 +48,7 @@ Both modes play the retail intro music at the main menu and the exploration them
 
 During play, press **Esc**, choose **Save**, and select **<< NEW FILE >>**. Enter a description of up to 24 characters and press **Enter** or click **Save**. Choose an existing row to overwrite it. **Load** is available from the main menu and from Setup. Each row shows the description, floor, and score. Click a row or select it with the arrow keys and press **Enter**. **Esc** cancels. Overwrite and delete both ask for confirmation.
 
-Saves retain your position and view, health, armor, ammunition, access cards, score, and enemies defeated on earlier floors. The current floor also retains its pickups, door positions, and enemies in mid-fight. You can switch between classic and modern mode between sessions.
+Saves retain your position and view, health, armor, ammunition, weapons, V-Tec components, access cards, score, and enemies defeated on earlier floors. The current floor also retains its pickups, door positions, and enemies in mid-fight. A weapon change or burst resumes where you saved it. Earlier native saves load with the Uzi and components available at their retail locations. You can switch between classic and modern mode between sessions.
 
 The port writes native `.rsg` files in SDL’s per-user `OpenTRArena/saves` directory. To choose another location, launch with `--saves-dir /path/to/saves`. The original DOS `.SAV` and `.SAE` pairs use a separate format and currently require the DOS game.
 
@@ -55,6 +59,6 @@ The port writes native `.rsg` files in SDL’s per-user `OpenTRArena/saves` dire
 ./build/rampage --modern --check /path/to/retail-game
 ```
 
-The first command checks the menu, HUD, enemies, doors, round trips between floors, and the first access-card gate. It creates temporary saves to verify resuming a fight, overwriting, deleting, and recovering from a damaged file. It uses SDL’s headless driver and also renders samples from each of the 14 retail FM cues and decodes all 77 sound effects without opening an audio device. The second command repeats the gameplay checks on Vulkan, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
+The first command checks the menu, HUD, enemies, doors, round trips between floors, and the first access-card gate. On floor 2 it collects the Uzi and Power Couplings, checks the schematic, fires both weapons, and resumes saved weapon animations. It also checks overwriting, deleting, and recovering from a damaged save. It uses SDL’s headless driver, renders samples from each of the 14 retail FM cues, and decodes all 77 sound effects. The second command repeats the gameplay checks on Vulkan, compares the opening view with the software renderer, and checks both mouselook axes. Configure with `-DRAMPAGE_TEST_DATA_DIR=/path/to/retail-game` to register the headless check with CTest.
 
 The fork's build rules live in `cmake/Rampage.cmake`, and its game-specific code lives in `OpenTESArena/src/Rampage`. The top-level build selects Rampage by default.

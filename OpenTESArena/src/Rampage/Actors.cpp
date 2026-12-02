@@ -152,14 +152,32 @@ namespace
                                             {0, 0, 0, 1, 3, 5, 6, 5, 3, 1, 0, 0, 0, 0, 0, 0}};
 } // namespace
 
-Rampage::ActorSystem::ActorSystem()
+Rampage::EquippedWeapon::EquippedWeapon(WeaponType type) : type(type), next(type)
 {
-    for (const int count : BerettaFrameCounts)
-    {
-        weaponAnimation.addState(count * Tick);
-    }
-    weaponAnimation.setStateIndex(Raising);
-    weaponAnimation.setNextStateIndex(Ready);
+    const auto &gun = info();
+    for (const int count : {gun.raiseFrames, 1, gun.firingFrames, gun.raiseFrames})
+        animation.addState(count * ActorSystem::Tick);
+    animation.setStateIndex(Raising);
+    animation.setNextStateIndex(Ready);
+}
+
+void Rampage::EquippedWeapon::lowerTo(WeaponType nextWeapon)
+{
+    next = nextWeapon;
+    animation.setStateIndex(Lowering);
+    animation.setNextStateIndex(Raising);
+}
+
+void Rampage::EquippedWeapon::update()
+{
+    animation.update(ActorSystem::Tick);
+    if (type != next && animation.currentStateIndex == Raising) *this = EquippedWeapon(next);
+}
+
+void Rampage::ActorSystem::selectWeapon(WeaponType type)
+{
+    if (weapon.animation.currentStateIndex == EquippedWeapon::Ready && type != weapon.type &&
+        stats.weapons.test(static_cast<size_t>(type))) weapon.lowerTo(type);
 }
 
 void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
@@ -246,41 +264,49 @@ int Rampage::PlayerStats::totalArmor() const
     return std::accumulate(armor.begin(), armor.end(), 0);
 }
 
-Rampage::PickupNotice Rampage::ActorSystem::takeItem(Pickup item, int floor)
+std::optional<Rampage::PickupNotice> Rampage::ActorSystem::takeItem(Pickup item, int floor)
 {
     // Retail 0d94 dispatches on the INF *ITEM number. Ammo rolls include both endpoints.
-    const auto heal = [&](int amount, const char *text) -> PickupNotice {
-        if (stats.health >= 100) return {};
+    const auto heal = [&](int amount, const char *text) -> std::optional<PickupNotice> {
+        if (stats.health >= 100) return std::nullopt;
         stats.health = std::min(100, stats.health + amount);
         stats.score += 50 * (floor - 1);
-        return {text, 2};
+        return PickupNotice{text, 2};
     };
-    const auto repair = [&](int amount, const char *text) -> PickupNotice {
-        if (stats.armor == PlayerStats::MaxArmor) return {};
+    const auto repair = [&](int amount, const char *text) -> std::optional<PickupNotice> {
+        if (stats.armor == PlayerStats::MaxArmor) return std::nullopt;
         for (size_t i = 0; i < stats.armor.size(); ++i)
         {
             stats.armor[i] = std::min(PlayerStats::MaxArmor[i], stats.armor[i] + amount);
         }
         stats.score += 50 * (floor - 1);
-        return {text, 1};
+        return PickupNotice{text, 1};
     };
     switch (item)
     {
+    case Pickup::Uzi:
+    {
+        constexpr auto index = static_cast<size_t>(WeaponType::Uzi);
+        if (stats.weapons.test(index)) return std::nullopt;
+        stats.weapons.set(index);
+        weapon.lowerTo(WeaponType::Uzi);
+        return PickupNotice{};
+    }
     case Pickup::Shells:
         stats.shells += 1 + random.next(5);
-        return {"SPAS SHELLS AQUIRED"};
+        return PickupNotice{"SPAS SHELLS AQUIRED"};
     case Pickup::Bullets:
         stats.ammunition += 10 + random.next(21);
-        return {"AMMO AQUIRED"};
+        return PickupNotice{"AMMO AQUIRED"};
     case Pickup::Scatter:
         stats.scatter += 1 + random.next(4);
-        return {"SCATTER GRENADES AQUIRED"};
+        return PickupNotice{"SCATTER GRENADES AQUIRED"};
     case Pickup::Concussion:
         stats.concussion += 1 + random.next(2);
-        return {"CONCUSSION GRENADES AQUIRED"};
+        return PickupNotice{"CONCUSSION GRENADES AQUIRED"};
     case Pickup::HighExplosive:
         stats.highExplosive += 1 + random.next(2);
-        return {"HIGH EXPLOSIVE GRENADES AQUIRED"};
+        return PickupNotice{"HIGH EXPLOSIVE GRENADES AQUIRED"};
     case Pickup::MedPack: return heal(25, "MED PACK AQUIRED");
     case Pickup::MedKit: return heal(10, "MED KIT AQUIRED");
     case Pickup::Stimstick: return heal(5, "STIMSTICK AQUIRED");
@@ -290,9 +316,11 @@ Rampage::PickupNotice Rampage::ActorSystem::takeItem(Pickup item, int floor)
     case Pickup::AccessCard:
         stats.accessThrough = std::max(stats.accessThrough, floor);
         stats.score += 100 * (floor - 1);
-        return {"ACCESS CARD", 4};
+        return PickupNotice{"ACCESS CARD", 4};
     default:
-        return {};
+        if (!isVtecPart(item)) return std::nullopt;
+        stats.vtecParts.set(static_cast<int>(item) - static_cast<int>(Pickup::FirstVtecPart));
+        return PickupNotice{};
     }
 }
 
@@ -412,7 +440,8 @@ void Rampage::ActorSystem::moveEnemy(const Level &level, Actor &actor, Int2 play
     }
 }
 
-void Rampage::ActorSystem::step(const Level &level, const Camera &camera, EncounterEvents &events)
+void Rampage::ActorSystem::step(const Level &level, const Camera &camera, EncounterEvents &events,
+                              bool freeLook, bool triggerHeld)
 {
     const Int2 player = playerPosition(camera);
     const Int2 cell = cellOf(player);
@@ -490,7 +519,14 @@ void Rampage::ActorSystem::step(const Level &level, const Camera &camera, Encoun
         events.music = combatMusic;
     }
     ++ticks;
-    weaponAnimation.update(Tick);
+    if (stats.health > 0 && weapon.type == WeaponType::Uzi)
+    {
+        // 2ef0 calls the firing routine again on the second Uzi muzzle frame, even after release.
+        if (weapon.animation.currentStateIndex == EquippedWeapon::Firing && weapon.animation.currentSeconds >= Tick)
+            fireRound(level, camera, freeLook, events);
+        else if (triggerHeld) fire(level, camera, freeLook, events);
+    }
+    weapon.update();
 }
 
 int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, bool freeLook) const
@@ -542,30 +578,34 @@ int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, b
 
 void Rampage::ActorSystem::fire(const Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
 {
-    if (weaponAnimation.currentStateIndex != Ready || stats.health == 0)
-    {
-        return;
-    }
+    if (weapon.animation.currentStateIndex != EquippedWeapon::Ready || stats.health == 0) return;
+    if (!fireRound(level, camera, freeLook, events)) return;
+    weapon.animation.setStateIndex(EquippedWeapon::Firing);
+    weapon.animation.setNextStateIndex(EquippedWeapon::Ready);
+}
+
+bool Rampage::ActorSystem::fireRound(const Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
+{
     if (stats.ammunition == 0)
     {
         events.sounds.push_back(39);
-        return;
+        return false;
     }
     --stats.ammunition;
-    weaponAnimation.setStateIndex(Firing);
-    weaponAnimation.setNextStateIndex(Ready);
-    events.sounds.push_back(0);
+    const auto &gun = weapon.info();
+    events.sounds.push_back(gun.sound);
     const int index = aimedActor(level, camera, freeLook);
     if (index >= 0)
     {
         Actor &target = instances[index];
-        // Beretta record DS:35f1, damage routine 2aa3. Zero HP is still alive.
+        // Retail damage routine 2aa3. Zero HP is still alive.
         const int resistance = target.type == ActorType::Skimmer ? 20 : 15;
-        target.health -= 20 + random.next(31) - resistance;
+        target.health -= gun.minDamage + random.next(gun.maxDamage - gun.minDamage + 1) - resistance;
         target.waypoint.reset();
         if (target.health < 0)
         {
             destroy(target, false, events);
         }
     }
+    return true;
 }

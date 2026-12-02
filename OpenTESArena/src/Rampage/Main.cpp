@@ -14,9 +14,9 @@
 #include "SDL.h"
 #include "GameplayHud.h"
 #include "LevelRenderer.h"
+#include "MenuArt.h"
 #include "Music.h"
 #include "SaveMenu.h"
-#include "../Assets/IMGFile.h"
 #include "../Assets/VOCFile.h"
 #include "../Audio/AudioManager.h"
 #include "../Game/Options.h"
@@ -37,24 +37,10 @@ namespace
         MainMenu,
         Setup,
         Slots,
+        Schematic,
+        ComponentList,
         Level
     };
-
-    Frame loadMenu(const char *name)
-    {
-        IMGFile img;
-        if (!img.init(name) || img.getWidth() != ScreenWidth || img.getHeight() != ScreenHeight || !img.getPalette())
-        {
-            throw std::runtime_error(std::string("Invalid retail menu ") + name);
-        }
-        Frame frame;
-        std::transform(img.getPixels(), img.getPixels() + frame.size(), frame.begin(), [&](uint8_t i) {
-            Color color = (*img.getPalette())[i];
-            color.a = 255;
-            return color.toRGBA();
-        });
-        return frame;
-    }
 
     bool inside(int x, int y, const SDL_Rect &r)
     {
@@ -152,6 +138,7 @@ namespace
         Frame menu = loadMenu("MAINMENU.MNU");
         Frame setup = loadMenu("SETUP.MNU");
         Frame slots = loadMenu("LOADSAVE.MNU");
+        Frame schematic;
         SaveMenu saveMenu;
         uint64_t levelGeneration = 0;
         Screen screen = Screen::MainMenu, returnFromSetup = Screen::MainMenu, returnFromSlots = Screen::MainMenu;
@@ -159,6 +146,20 @@ namespace
         std::string message;
 
         explicit Game(const fs::path &saves) : saveMenu(saves) {}
+
+        void showSchematic(bool list)
+        {
+            schematic = makeVtecMenu(level->actors.stats.vtecParts, list);
+            screen = list ? Screen::ComponentList : Screen::Schematic;
+        }
+
+        void scanFloor()
+        {
+            if (level->actors.stats.vtecParts.all()) return;
+            const auto first = level->itemFlats.begin() + static_cast<int>(Pickup::FirstVtecPart);
+            const bool found = std::any_of(first, first + VtecPartCount, [](int flat) { return flat >= 0; });
+            hud.showNotice({found ? "NEUROSCAN: INDICATES AT LEAST ONE VTEC PART" : "NEUROSCAN: NO VTEC PARTS DETECTED", 5}, 20);
+        }
 
         void openSlots(SaveMenu::Mode mode)
         {
@@ -202,7 +203,8 @@ namespace
             audio.playMusic(explorationMusic(level->number), true);
             // Prime enemy visibility while keeping the first weapon frame on screen.
             updateLevel(ActorSystem::Tick);
-            level->actors.weaponAnimation.resetTime();
+            level->actors.weapon.animation.resetTime();
+            scanFloor();
         }
 
         void back()
@@ -256,9 +258,12 @@ namespace
 
         void playEncounter(const EncounterEvents &events)
         {
+            const auto &gun = level->actors.weapon.info();
             for (const int slot : events.sounds)
             {
-                audio.playSoundOneShot(level->sounds[slot]);
+                const auto &name = level->sounds[slot];
+                if (gun.automatic && slot == gun.sound && audio.anyPlayingSounds(name)) continue;
+                audio.playSoundOneShot(name);
             }
             if (events.music >= 0)
             {
@@ -268,7 +273,7 @@ namespace
             }
         }
 
-        void updateLevel(double dt, bool walking = false)
+        void updateLevel(double dt, bool walking = false, bool triggerHeld = false)
         {
             if (screen != Screen::Level) return;
             if (!hud.notice.text.empty())
@@ -278,7 +283,7 @@ namespace
             }
             EncounterEvents events;
             const uint64_t before = level->actors.ticks;
-            level->update(camera, dt, events);
+            level->update(camera, dt, events, freeLook, triggerHeld);
             hud.walking = walking;
             if (walking)
             {
@@ -318,7 +323,7 @@ namespace
                 {
                     Level next = loadLevel(destination, level->actors.stats, defeatedOnFloor[destination]);
                     defeatedOnFloor[level->number] = level->actors.defeated;
-                    next.actors.weaponAnimation = level->actors.weaponAnimation;
+                    next.actors.weapon = level->actors.weapon;
                     level = std::move(next);
                 }
                 catch (const std::runtime_error &error)
@@ -331,6 +336,7 @@ namespace
                 camera.angle = std::remainder(camera.angle + std::numbers::pi, 2.0 * std::numbers::pi);
                 hud.target = -1;
                 hud.notice = {};
+                scanFloor();
                 audio.playMusic(explorationMusic(destination), true);
                 return;
             }
@@ -338,12 +344,14 @@ namespace
             const int cell = static_cast<int>(camera.y) * level->width + static_cast<int>(camera.x);
             const Pickup item = level->pickupAt(cell);
             if (item == Pickup::None) return;
+            const auto oldParts = level->actors.stats.vtecParts;
             const auto notice = level->actors.takeItem(item, level->number);
-            if (!notice.text.empty())
+            if (notice)
             {
                 level->walls[cell] = 0;
-                hud.showNotice(notice);
+                if (!notice->text.empty()) hud.showNotice(*notice);
                 audio.playSoundOneShot(level->sounds[30]);
+                if (oldParts != level->actors.stats.vtecParts) showSchematic(false);
             }
         }
 
@@ -364,7 +372,7 @@ namespace
             return false;
         }
 
-        void click(int x, int y)
+        bool click(int x, int y)
         {
             message.clear();
             if (screen == Screen::MainMenu)
@@ -413,10 +421,18 @@ namespace
             {
                 finishSlotAction(saveMenu.click({x, y}, *this));
             }
+            else if (screen == Screen::ComponentList) showSchematic(false);
+            else if (screen == Screen::Schematic)
+            {
+                if (inside(x, y, {234, 20, 79, 16})) screen = Screen::Level;
+                else if (inside(x, y, {186, 44, 131, 16})) showSchematic(true);
+            }
             else if (!useDoor())
             {
                 fire();
+                return true;
             }
+            return false;
         }
 
         void key(SDL_Keycode k)
@@ -440,6 +456,12 @@ namespace
             else if (screen == Screen::Slots)
             {
                 finishSlotAction(saveMenu.key(k, *this));
+            }
+            else if (screen == Screen::ComponentList) showSchematic(false);
+            else if (screen == Screen::Schematic)
+            {
+                if (k == SDLK_F1) showSchematic(true);
+                else if (k == SDLK_ESCAPE || k == SDLK_RETURN || k == SDLK_v) screen = Screen::Level;
             }
             else if (k == SDLK_ESCAPE)
             {
@@ -465,6 +487,11 @@ namespace
             {
                 hud.showTarget = !hud.showTarget;
             }
+            else if (screen == Screen::Level && (k == SDLK_F1 || k == SDLK_F2))
+            {
+                level->actors.selectWeapon(k == SDLK_F1 ? WeaponType::Beretta : WeaponType::Uzi);
+            }
+            else if (screen == Screen::Level && k == SDLK_v) showSchematic(false);
             else if (screen == Screen::Setup)
             {
                 if (k == SDLK_RETURN) back();
@@ -484,10 +511,26 @@ namespace
                 return setup;
             case Screen::Slots:
                 return slots;
+            case Screen::Schematic:
+            case Screen::ComponentList:
+                return schematic;
             case Screen::Level:
                 break;
             }
             throw std::logic_error("No menu artwork for this screen");
+        }
+
+        unsigned menuRevision() const
+        {
+            switch (screen)
+            {
+            case Screen::MainMenu: return difficulty;
+            case Screen::Setup: return volumeRevision;
+            case Screen::Slots: return saveMenu.revision;
+            case Screen::Schematic:
+            case Screen::ComponentList: return static_cast<unsigned>(level->actors.stats.vtecParts.to_ulong());
+            default: return 0;
+            }
         }
 
         std::string title() const
@@ -499,7 +542,7 @@ namespace
             }
             if (screen != Screen::Level) return base;
             return base + " - " + level->name + " | Health " + std::to_string(level->actors.stats.health) +
-                   " | Beretta " + std::to_string(level->actors.stats.ammunition);
+                   " | " + level->actors.weapon.info().name + " " + std::to_string(level->actors.stats.ammunition);
         }
     };
 
@@ -518,9 +561,7 @@ namespace
         std::unique_ptr<GameplayHud> hud;
         uint64_t levelGeneration = 0;
         std::optional<Screen> uploadedMenu;
-        int uploadedDifficulty = -1;
-        int uploadedVolumeRevision = -1;
-        unsigned uploadedSaveRevision = 0;
+        unsigned uploadedRevision = 0;
         Options options;
         bool modernInterface;
 
@@ -610,8 +651,7 @@ namespace
                 return;
             }
 
-            if (uploadedMenu != game.screen || uploadedDifficulty != game.difficulty ||
-                uploadedVolumeRevision != game.volumeRevision || uploadedSaveRevision != game.saveMenu.revision)
+            if (uploadedMenu != game.screen || uploadedRevision != game.menuRevision())
             {
                 auto texture = menuTexture.lockTexels();
                 if (!texture.isValid())
@@ -644,9 +684,7 @@ namespace
                 else if (game.screen == Screen::Slots) game.saveMenu.draw(pixels);
                 menuTexture.unlockTexels();
                 uploadedMenu = game.screen;
-                uploadedDifficulty = game.difficulty;
-                uploadedVolumeRevision = game.volumeRevision;
-                uploadedSaveRevision = game.saveMenu.revision;
+                uploadedRevision = game.menuRevision();
             }
             RenderElement2D element(menuTexture.get(), window.getLetterboxRect());
             UiDrawCommandList ui;
@@ -680,6 +718,7 @@ namespace
         int savedVolumeRevision = game.volumeRevision;
         bool focused = (SDL_GetWindowFlags(display.window.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
         bool captured = false;
+        bool mouseFiring = false;
         bool enteringText = false;
         SDL_StopTextInput();
         const auto syncMouse = [&]() {
@@ -744,7 +783,7 @@ namespace
                     {
                         if (focused)
                         {
-                            game.click(0, 0);
+                            mouseFiring = game.click(0, 0);
                         }
                     }
                     else
@@ -758,6 +797,8 @@ namespace
                         }
                     }
                 }
+                if ((e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) ||
+                    !focused || game.screen != Screen::Level) mouseFiring = false;
                 syncMouse();
                 if (!wasPlaying && focused && game.screen == Screen::Level) last = std::chrono::steady_clock::now();
                 const bool editing = focused && game.screen == Screen::Slots && game.saveMenu.editing();
@@ -796,7 +837,9 @@ namespace
                 const Double2 before(game.camera.x, game.camera.y);
                 game.movePlayer(forward * speed, sideways * speed);
                 const bool walking = before != Double2(game.camera.x, game.camera.y);
-                game.updateLevel(std::min(elapsed, 0.25), walking);
+                const bool triggerHeld = mouseFiring || keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL];
+                game.updateLevel(std::min(elapsed, 0.25), walking, triggerHeld);
+                if (game.screen != Screen::Level) mouseFiring = false;
                 syncMouse();
             }
 
@@ -980,7 +1023,7 @@ namespace
         const int doorCell = 28 * game.level->width + 19;
         if (game.level->number != 1 || actors.stats.accessThrough != 4 ||
             game.level->pickupAt(30 * game.level->width + 16) != Pickup::None ||
-            actors.weaponAnimation.currentStateIndex != ActorSystem::Firing ||
+            actors.weapon.animation.currentStateIndex != EquippedWeapon::Firing ||
             game.level->doors.at(doorCell).stateType != VoxelDoorAnimationStateType::Opening)
             throw std::runtime_error("Save check did not reach a mid-animation checkpoint");
 
@@ -1075,6 +1118,103 @@ namespace
         game.newGame();
     }
 
+    void checkFloorTwoEquipment(Game &game, Display &display, const fs::path &directory)
+    {
+        game.camera = {97.8, 60.5, 0};
+        game.movePlayer(0, 0);
+        game.movePlayer(0.12, 0);
+        if (game.level->number != 2 || game.hud.notice.text != "NEUROSCAN: INDICATES AT LEAST ONE VTEC PART")
+            throw std::runtime_error("Missing floor 2 NeuroScan notice");
+        auto &actors = game.level->actors;
+        const auto step = [&](int ticks, bool held = false) {
+            for (int i = 0; i < ticks; ++i) game.updateLevel(ActorSystem::Tick, false, held);
+        };
+        const auto collect = [&](int x, int y) {
+            game.camera = {x + 0.5, y + 0.5, 0};
+            game.movePlayer(0, 0);
+        };
+        step(6);
+        game.key(SDLK_F2);
+        if (actors.weapon.next != WeaponType::Beretta) throw std::runtime_error("Selected an unowned Uzi");
+        const int bullets = actors.stats.ammunition, score = actors.stats.score;
+        collect(90, 70);
+        if (!actors.stats.weapons.all() || actors.weapon.next != WeaponType::Uzi ||
+            actors.weapon.animation.currentStateIndex != EquippedWeapon::Lowering ||
+            game.level->pickupAt(70 * game.level->width + 90) != Pickup::None ||
+            actors.stats.ammunition != bullets || actors.stats.score != score)
+            throw std::runtime_error("Incorrect floor 2 Uzi pickup");
+
+        const auto file = directory / "equipment";
+        saveGame(directory, file, "Changing weapons", game);
+        auto switching = loadGame(file);
+        EncounterEvents events;
+        for (int i = 0; i < 12; ++i) switching.level->update(switching.camera, ActorSystem::Tick, events);
+        step(12);
+        constexpr int ammoLabel = 16 * ScreenWidth + 7;
+        if (switching.level->actors.weapon.type != WeaponType::Uzi || actors.weapon.type != WeaponType::Uzi ||
+            actors.weapon.animation.currentStateIndex != EquippedWeapon::Ready ||
+            captureView(display, game)[ammoLabel] != game.level->palette[14].toRGBA())
+            throw std::runtime_error("Uzi did not finish drawing after pickup or load");
+        collect(16, 81);
+        if (game.level->pickupAt(81 * game.level->width + 16) != Pickup::Uzi || actors.stats.ammunition != bullets)
+            throw std::runtime_error("Duplicate Uzi changed the inventory");
+        game.key(SDLK_F1);
+        game.key(SDLK_F2); // Cannot interrupt a weapon change.
+        step(12);
+        if (actors.weapon.type != WeaponType::Beretta ||
+            captureView(display, game)[ammoLabel] != game.level->palette[4].toRGBA())
+            throw std::runtime_error("Could not switch back to Beretta");
+        game.key(SDLK_LCTRL);
+        step(5, true);
+        if (actors.stats.ammunition != bullets - 1) throw std::runtime_error("Beretta repeated while held");
+        game.key(SDLK_F2);
+        step(12);
+
+        game.key(SDLK_v);
+        const auto emptyDiagram = captureView(display, game);
+        game.key(SDLK_F1);
+        const auto emptyList = captureView(display, game);
+        game.key(SDLK_ESCAPE);
+        game.click(240, 26);
+        collect(82, 69);
+        const auto tick = actors.ticks;
+        step(1);
+        if (game.screen != Screen::Schematic || actors.ticks != tick || actors.stats.vtecParts.count() != 1 ||
+            !actors.stats.vtecParts.test(11) || captureView(display, game) == emptyDiagram)
+            throw std::runtime_error("Power Couplings did not appear on the paused schematic");
+        game.key(SDLK_F1);
+        const auto ownedList = captureView(display, game);
+        constexpr int couplingRow = 121 * ScreenWidth + 35;
+        if (game.screen != Screen::ComponentList ||
+            std::equal(emptyList.begin() + couplingRow, emptyList.begin() + couplingRow + 110, ownedList.begin() + couplingRow))
+            throw std::runtime_error("Power Couplings did not change the component list");
+        game.key(SDLK_ESCAPE);
+        game.key(SDLK_RETURN);
+
+        game.key(SDLK_LCTRL);
+        step(1);
+        saveGame(directory, file, "Uzi burst", game);
+        auto saved = loadGame(file);
+        auto &gear = saved.level->actors;
+        if (gear.weapon.type != WeaponType::Uzi || gear.stats.weapons != actors.stats.weapons ||
+            gear.stats.vtecParts != actors.stats.vtecParts || saved.level->walls != game.level->walls ||
+            gear.stats.ammunition != bullets - 2 || gear.weapon.animation.currentStateIndex != EquippedWeapon::Firing)
+            throw std::runtime_error("Save lost floor 2 equipment or the active Uzi burst");
+        saved.level->update(saved.camera, ActorSystem::Tick, events);
+        step(1);
+        if (gear.stats.ammunition != bullets - 3 || actors.stats.ammunition != gear.stats.ammunition)
+            throw std::runtime_error("Releasing or loading interrupted the second Uzi round");
+        step(4, true);
+        step(2);
+        if (actors.stats.ammunition != bullets - 7) throw std::runtime_error("Incorrect held Uzi fire rate");
+        collect(46, 6);
+        if (game.screen != Screen::Level || actors.stats.vtecParts.count() != 1 ||
+            game.level->pickupAt(6 * game.level->width + 46) != Pickup::None)
+            throw std::runtime_error("Duplicate V-Tec pickup reopened the schematic");
+        fs::remove(file);
+        game.newGame();
+    }
+
     std::vector<uint32_t> checkOpening(Game &game, bool vulkan, const fs::path &saves)
     {
         Display display(vulkan, true);
@@ -1154,6 +1294,7 @@ namespace
         checkDoor(game, display, {14, 34}, ArenaDoorType::Sliding);
         checkLevelInteractions(game, display);
         checkSavedGames(game, display, saves);
+        checkFloorTwoEquipment(game, display, saves);
         return opening;
     }
 
@@ -1351,6 +1492,7 @@ int main(int argc, char **argv)
             checkAudio();
             checkRenderers(*game, modern, saves);
             std::cout << "Save, resume, overwrite, delete and damaged-file recovery verified\n";
+            std::cout << "Floor 2 Uzi, V-Tec schematic and saved equipment verified\n";
             const auto &l = *game->level;
             std::cout << l.name << " | " << l.info << " | " << l.width << "x" << l.height << " | spawn " << l.startX
                       << "," << l.startY << " | " << l.placements.size() << " flats | " << l.actors.instances.size() << " enemies"

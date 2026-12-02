@@ -86,7 +86,7 @@ std::optional<int> Rampage::openDoor(Level &level, const Camera &camera)
     return std::nullopt;
 }
 
-void Rampage::Level::update(const Camera &player, double dt, EncounterEvents &events)
+void Rampage::Level::update(const Camera &player, double dt, EncounterEvents &events, bool freeLook, bool triggerHeld)
 {
     using State = VoxelDoorAnimationStateType;
     const Int2 cell(static_cast<int>(player.x), static_cast<int>(player.y));
@@ -122,6 +122,6 @@ void Rampage::Level::update(const Camera &player, double dt, EncounterEvents &ev
                 if (door.type != ArenaDoorType::Swinging) events.sounds.push_back(35 + static_cast<int>(door.type));
             }
         }
-        actors.step(*this, player, events);
+        actors.step(*this, player, events, freeLook, triggerHeld);
     }
 }
