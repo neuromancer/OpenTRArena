@@ -29,11 +29,11 @@ jobs:
     
     - name: Install Dependencies (Linux)
       if: matrix.os == 'ubuntu-latest'
-      run: sudo apt-get install libsdl2-dev libopenal-dev libwildmidi-dev libvulkan-dev
+      run: sudo apt-get install libsdl2-dev libpng-dev libopenal-dev libwildmidi-dev libvulkan-dev
       
     - name: Install Dependencies (macOS)
       if: matrix.os == 'macos-latest'
-      run: brew install sdl2 openal-soft wildmidi vulkan-headers vulkan-loader molten-vk
+      run: brew install sdl2 libpng openal-soft wildmidi vulkan-headers vulkan-loader molten-vk
       
     - name: Install Dependencies - MSYS2 (Windows)
       if: matrix.os == 'windows-latest'
@@ -45,6 +45,7 @@ jobs:
           unzip
           mingw-w64-x86_64-cmake
           mingw-w64-x86_64-SDL2
+          mingw-w64-x86_64-libpng
           mingw-w64-x86_64-openal
           mingw-w64-x86_64-vulkan-headers
           mingw-w64-x86_64-vulkan-loader

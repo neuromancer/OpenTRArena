@@ -23,13 +23,14 @@ namespace
     }
 
     // G.EXE 3f0b reads two 4-pixel glyphs per byte, 48 bytes per scanline.
-    void loadHudFont(FontDefinition &font)
+    FontDefinition loadHudFont()
     {
         Buffer<std::byte> data;
         if (!VFS::Manager::get().read("SMTXT.IMG", &data) || data.getCount() != 6 * 48)
         {
             throw std::runtime_error("Invalid retail HUD font SMTXT.IMG");
         }
+        FontDefinition font;
         font.name = "SMTXT.IMG";
         font.characterHeight = 6;
         font.characters.init(96);
@@ -48,6 +49,13 @@ namespace
                 }
             }
         }
+        return font;
+    }
+
+    const FontDefinition &getHudFont()
+    {
+        static const FontDefinition font = loadHudFont();
+        return font;
     }
 
     ScopedUiTextureRef makeTexture(Renderer &renderer, int w, int h, const uint8_t *indices = nullptr,
@@ -93,6 +101,16 @@ namespace
     }
 } // namespace
 
+ScopedUiTextureRef Rampage::makeHudLabel(Renderer &renderer, std::string_view text, Color color)
+{
+    const auto &font = getHudFont();
+    const int width = TextRenderUtils::getLinePixelWidth(text, font) + 1;
+    auto texture = makeTexture(renderer, width, font.characterHeight + 1);
+    label(clearTexture(texture), font, 0, 0, text, color);
+    texture.unlockTexels();
+    return texture;
+}
+
 Rampage::GameplayHud::WeaponArt &Rampage::GameplayHud::getWeaponArt(WeaponType type, const Palette &palette)
 {
     const size_t i = static_cast<size_t>(type);
@@ -123,16 +141,12 @@ Rampage::GameplayHud::WeaponArt &Rampage::GameplayHud::getWeaponArt(WeaponType t
         load(reload, gun.reloadFile, gun.reloadFrames, art.reload);
         state("Reloading", reload, gun.reloadFile, 0, gun.reloadFrames, 1);
     }
-    const int width = TextRenderUtils::getLinePixelWidth(gun.name, font) + 1;
-    art.name = makeTexture(renderer, width, font.characterHeight + 1);
-    label(clearTexture(art.name), font, 0, 0, gun.name, palette[4]);
-    art.name.unlockTexels();
+    art.name = makeHudLabel(renderer, gun.name, palette[4]);
     return art;
 }
 
-Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level) : renderer(renderer)
+Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level) : renderer(renderer), font(getHudFont())
 {
-    loadHudFont(font);
     IMGFile image;
     if (!image.init("TARGET.IMG"))
     {

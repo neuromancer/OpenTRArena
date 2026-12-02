@@ -6,6 +6,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -13,6 +14,7 @@
 #include <stdexcept>
 #include <string_view>
 
+#include <png.h>
 #include "SDL.h"
 #include "Cinematic.h"
 #include "GameplayHud.h"
@@ -678,6 +680,9 @@ namespace
         Window window;
         Renderer renderer;
         ScopedUiTextureRef menuTexture;
+        std::optional<ScopedUiTextureRef> screenshotLabel;
+        std::string screenshotTitle;
+        std::chrono::steady_clock::time_point screenshotNoticeUntil{};
         std::unique_ptr<LevelRenderer> scene;
         std::unique_ptr<GameplayHud> hud;
         uint64_t levelGeneration = 0;
@@ -752,8 +757,21 @@ namespace
             menuTexture.init(menuID, renderer);
         }
 
-        void draw(Game &game)
+        void draw(Game &game, const ScopedUiTextureRef *notice = nullptr)
         {
+            RenderElement2D noticeElement;
+            const auto makeUi = [&](Span<const RenderElement2D> elements) {
+                UiDrawCommandList ui;
+                ui.addElements(elements);
+                if (notice)
+                {
+                    const Int2 size = notice->getDimensions();
+                    const Rect bounds((ScreenWidth - size.x) / 2, 16, size.x, size.y);
+                    noticeElement = RenderElement2D(notice->get(), window.originalToNative(bounds));
+                    ui.addElements({&noticeElement, 1});
+                }
+                return ui;
+            };
             RenderCamera camera;
             if (game.screen == Screen::Level)
             {
@@ -766,9 +784,7 @@ namespace
                 const Camera &c = game.camera;
                 camera.init(Double3(c.x, c.elevation + 0.5, c.y), 90.0 - MathUtils::radToDeg(c.angle),
                             MathUtils::radToDeg(c.pitch), options.getGraphics_VerticalFOV(), window.getSceneViewAspectRatio(), 1.0);
-                UiDrawCommandList ui;
-                ui.addElements(hud->draw(*game.level, c, game.hud, window));
-                scene->draw(*game.level, camera, c.angle, ui);
+                scene->draw(*game.level, camera, c.angle, makeUi(hud->draw(*game.level, c, game.hud, window)));
                 return;
             }
 
@@ -808,11 +824,9 @@ namespace
                 uploadedRevision = game.menuRevision();
             }
             RenderElement2D element(menuTexture.get(), window.getLetterboxRect());
-            UiDrawCommandList ui;
-            ui.addElements({&element, 1});
             RenderFrameSettings settings;
             settings.clearColor = Colors::Black;
-            renderer.submitFrame(RenderDrawCommandList(), ui, camera, settings);
+            renderer.submitFrame(RenderDrawCommandList(), makeUi({&element, 1}), camera, settings);
         }
 
         void mouseLook(Camera &camera, Int2 delta) const
@@ -828,8 +842,40 @@ namespace
 
         Surface capture(Game &game)
         {
+            // A second capture during the confirmation should still contain the clean game frame.
             draw(game);
             return renderer.getScreenshot();
+        }
+
+        fs::path takeScreenshot(Game &game, const fs::path &directory = {})
+        {
+            fs::path file;
+            std::string message;
+            try
+            {
+                file = saveScreenshot(capture(game), directory);
+                message = "Saved " + file.filename().string();
+                const auto utf8 = file.u8string();
+                screenshotTitle = "Screenshot saved to " + std::string(utf8.begin(), utf8.end());
+                std::cout << screenshotTitle << '\n';
+            }
+            catch (const std::exception &error)
+            {
+                message = "Screenshot failed";
+                screenshotTitle = message + ": " + error.what();
+                std::cerr << screenshotTitle << '\n';
+            }
+            screenshotLabel.emplace(makeHudLabel(renderer, message, Colors::White));
+            screenshotNoticeUntil = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            return file;
+        }
+
+        void present(Game &game, std::chrono::steady_clock::time_point now)
+        {
+            const bool showNotice = screenshotLabel && now < screenshotNoticeUntil;
+            window.setTitle((showNotice ? screenshotTitle : game.title()).c_str());
+            if (!(SDL_GetWindowFlags(window.window) & SDL_WINDOW_MINIMIZED))
+                draw(game, showNotice ? &*screenshotLabel : nullptr);
         }
     };
 
@@ -946,21 +992,6 @@ namespace
         bool cursorVisible = true;
         GameplayInput input;
         SDL_Scancode screenshotKey = SDL_SCANCODE_UNKNOWN;
-        std::string screenshotNotice;
-        std::chrono::steady_clock::time_point screenshotNoticeUntil{};
-        const auto takeScreenshot = [&]() {
-            try
-            {
-                screenshotNotice = "Screenshot saved to " + saveScreenshot(display.capture(game));
-                std::cout << screenshotNotice << '\n';
-            }
-            catch (const std::exception &error)
-            {
-                screenshotNotice = std::string("Screenshot failed: ") + error.what();
-                std::cerr << screenshotNotice << '\n';
-            }
-            screenshotNoticeUntil = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-        };
         bool enteringText = false;
         SDL_StopTextInput();
         const auto syncMouse = [&]() {
@@ -1003,7 +1034,7 @@ namespace
                         {
                             screenshotKey = scan;
                             if (wasPlaying && (e.key.keysym.mod & KMOD_CTRL)) input.cancelCtrlFire();
-                            takeScreenshot();
+                            display.takeScreenshot(game);
                         }
                         continue;
                     }
@@ -1108,13 +1139,43 @@ namespace
                 if (game.screen != Screen::Level) input = {};
             }
             syncMouse();
-            display.window.setTitle((now < screenshotNoticeUntil ? screenshotNotice : game.title()).c_str());
-            if (!(SDL_GetWindowFlags(display.window.window) & SDL_WINDOW_MINIMIZED))
-            {
-                display.draw(game);
-            }
+            display.present(game, now);
             SDL_Delay(8);
         }
+    }
+
+    void checkScreenshot(Display &display, Game &game, const Surface &original, const fs::path &directory)
+    {
+        const auto src = original.getPixels();
+        const auto matchesOriginal = [&]() {
+            const Surface shown = display.renderer.getScreenshot();
+            if (!shown.get()) throw std::runtime_error("Could not read the screenshot confirmation frame");
+            const auto pixels = shown.getPixels();
+            return std::equal(src.begin(), src.end(), pixels.begin(), pixels.end());
+        };
+        const auto first = display.takeScreenshot(game, directory);
+        display.present(game, display.screenshotNoticeUntil - std::chrono::milliseconds(1));
+        if (matchesOriginal()) throw std::runtime_error("Screenshot confirmation did not appear");
+
+        const auto file = display.takeScreenshot(game, directory);
+        if (first == file || first.extension() != ".png" || file.extension() != ".png" || !fs::is_regular_file(first))
+            throw std::runtime_error("Consecutive screenshots did not produce separate PNG files");
+        display.present(game, display.screenshotNoticeUntil);
+        if (!matchesOriginal()) throw std::runtime_error("Screenshot confirmation did not clear");
+
+        std::ifstream in(file, std::ios::binary);
+        const std::string bytes(std::istreambuf_iterator<char>(in), {});
+        std::vector<uint32_t> decoded(static_cast<size_t>(src.getWidth()) * src.getHeight());
+        png_image png{};
+        png.version = PNG_IMAGE_VERSION;
+        const bool header = png_image_begin_read_from_memory(&png, bytes.data(), bytes.size()) != 0;
+        png.format = PNG_FORMAT_RGBA;
+        const bool read = header && png.width == static_cast<png_uint_32>(src.getWidth()) &&
+                          png.height == static_cast<png_uint_32>(src.getHeight()) &&
+                          png_image_finish_read(&png, nullptr, decoded.data(), 0, nullptr) != 0;
+        png_image_free(&png);
+        if (!read || !std::equal(src.begin(), src.end(), decoded.begin(), decoded.end()))
+            throw std::runtime_error("Saved PNG differs from the original framebuffer");
     }
 
     std::vector<uint32_t> captureView(Display &display, Game &game, const fs::path &screenshotDir = {})
@@ -1125,14 +1186,7 @@ namespace
             throw std::runtime_error("Could not read the renderer's framebuffer");
         }
         const auto src = image.getPixels();
-        if (!screenshotDir.empty())
-        {
-            const auto filename = saveScreenshot(image, screenshotDir);
-            const Surface saved = Surface::loadBMP(filename.c_str(), image.get()->format->format);
-            if (!saved.get() || saved.getWidth() != src.getWidth() || saved.getHeight() != src.getHeight() ||
-                !std::equal(src.begin(), src.end(), saved.getPixels().begin()))
-                throw std::runtime_error("Saved screenshot differs from the renderer's framebuffer");
-        }
+        if (!screenshotDir.empty()) checkScreenshot(display, game, image, screenshotDir);
         std::vector<uint32_t> result;
         result.reserve(ScreenWidth * ScreenHeight);
         for (int y = 0; y < ScreenHeight; ++y)

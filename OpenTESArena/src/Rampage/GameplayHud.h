@@ -1,11 +1,15 @@
 #pragma once
 
+#include <string_view>
+
 #include "Scene.h"
 #include "../Rendering/Renderer.h"
 #include "../UI/FontDefinition.h"
 
 namespace Rampage
 {
+    ScopedUiTextureRef makeHudLabel(Renderer &renderer, std::string_view text, Color color);
+
     struct HudState
     {
         int target = -1, bobPhase = 0;
@@ -53,7 +57,7 @@ namespace Rampage
             ScopedUiTextureRef name;
         };
         Renderer &renderer;
-        FontDefinition font;
+        const FontDefinition &font;
         std::array<WeaponArt, Weapons.size()> weaponArt;
         Picture targetFrame;
         std::array<std::vector<Picture>, Enemies.size()> portraits;

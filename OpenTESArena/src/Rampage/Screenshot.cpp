@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 #ifdef _WIN32
@@ -18,6 +19,7 @@
 #include <sstream>
 #endif
 
+#include <png.h>
 #include "SDL.h"
 #include "../UI/Surface.h"
 
@@ -68,19 +70,21 @@ namespace
     }
 }
 
-std::string Rampage::saveScreenshot(const Surface &frame, const fs::path &directory)
+fs::path Rampage::saveScreenshot(const Surface &frame, const fs::path &directory)
 {
     if (!frame.get()) throw std::runtime_error("Could not read the renderer's framebuffer");
+    Surface rgb;
+    rgb.init(SDL_ConvertSurfaceFormat(frame.get(), SDL_PIXELFORMAT_RGB24, 0));
+    if (!rgb.get()) throw std::runtime_error(SDL_GetError());
+
     const fs::path folder = directory.empty() ? screenshotDirectory() : directory;
     fs::create_directories(folder);
     for (unsigned index = 0;; ++index)
     {
         char name[40];
-        std::snprintf(name, sizeof(name), "OpenTRArena-%05u.bmp", index);
+        std::snprintf(name, sizeof(name), "OpenTRArena-%05u.png", index);
         const fs::path file = folder / name;
-        const auto path = file.u8string();
-        const std::string utf8(path.begin(), path.end());
-        // Reserve the name across game instances. SDL opens the reserved path using UTF-8 on all platforms.
+        // Write through the exclusively opened file so concurrent game instances keep distinct captures.
 #ifdef _WIN32
         std::FILE *reserved = _wfopen(file.c_str(), L"wbx");
 #else
@@ -91,11 +95,17 @@ std::string Rampage::saveScreenshot(const Surface &frame, const fs::path &direct
             if (errno == EEXIST) continue;
             throw fs::filesystem_error("Could not create screenshot", file, std::error_code(errno, std::generic_category()));
         }
-        std::fclose(reserved);
-        if (SDL_SaveBMP(frame.get(), utf8.c_str()) == 0) return utf8;
-        const std::string error = SDL_GetError();
+        png_image png{};
+        png.version = PNG_IMAGE_VERSION;
+        png.width = rgb.getWidth();
+        png.height = rgb.getHeight();
+        png.format = PNG_FORMAT_RGB;
+        const bool written = png_image_write_to_stdio(&png, reserved, 0, rgb.get()->pixels, rgb.get()->pitch, nullptr) != 0;
+        const int closed = std::fclose(reserved);
+        if (written && closed == 0) return file;
+        const std::error_code error(written ? errno : EIO, std::generic_category());
         std::error_code ignored;
         fs::remove(file, ignored);
-        throw std::runtime_error(utf8 + ": " + error);
+        throw fs::filesystem_error(written ? "Could not close screenshot" : png.message, file, error);
     }
 }

@@ -56,7 +56,7 @@ In **Setup**, choose **Save**, select **<< NEW FILE >>**, type a description, an
 
 Native `.rsg` saves retain floor progress, pickups, doors, enemies, and weapon animations. You can save in one renderer and resume in the other. The default location is SDL’s per-user `OpenTRArena/saves` directory. The original DOS release uses its own `.SAV` and `.SAE` files.
 
-In-game screenshots are numbered BMP files. They go to the Desktop on macOS and to **OpenTRArena Screenshots** in the Pictures folder on Windows and Linux. If the system supplies no Pictures or Desktop location, the game uses its working directory.
+Press **Cmd+S** or **Ctrl+S** to save a numbered PNG such as `OpenTRArena-00000.png`. The filename appears in the game for three seconds after the capture. Screenshots go to the Desktop on macOS and to **OpenTRArena Screenshots** in the Pictures folder on Windows and Linux. If the system supplies no Pictures or Desktop location, the game uses its working directory.
 
 ## Command line
 
@@ -73,7 +73,7 @@ The original unlock also works during play. Hold **R + G + K + O** together, the
 
 ## Build from source
 
-Use CMake 3.21 or newer, C and C++20 compilers, and the SDL2 and OpenAL development libraries. For modern mode, install Vulkan headers and the loader before configuring. On macOS, the Homebrew packages are `cmake sdl2 openal-soft vulkan-loader molten-vk`. CMake downloads a pinned copy of libADLMIDI on its first configure.
+Use CMake 3.21 or newer, C and C++20 compilers, and the SDL2, OpenAL, and libpng 1.6 development libraries. For modern mode, install Vulkan headers and the loader before configuring. On macOS, the Homebrew packages are `cmake sdl2 openal-soft libpng vulkan-loader molten-vk`. CMake downloads a pinned copy of libADLMIDI on its first configure.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
