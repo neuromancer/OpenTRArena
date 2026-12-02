@@ -14,7 +14,9 @@ Three floors of the retail campaign, captured in Vulkan mode. Select an image to
 
 ## Play
 
-Build the executable, then point it at the directory containing the files from your copy of the full PC CD release. [Build from source](#build-from-source)
+Download the ZIP for Windows x86-64, Linux x86-64, or macOS (Apple Silicon or Intel) and extract it into a writable folder. You can also build the executable yourself. [Download the latest release](https://github.com/neuromancer/OpenTRArena/releases/latest) · [Build from source](#build-from-source)
+
+Copy the following files from your full PC CD release into `gamedata/full/` beside the executable, or pass their directory on the command line.
 
 | Game files | Used for |
 | --- | --- |
@@ -22,10 +24,10 @@ Build the executable, then point it at the directory containing the files from y
 | `*.FLC` | Optional movies. Put them beside `GAME.MIF` for the opening, V-Tec assembly, and both endings. |
 
 ```sh
-./build/rampage --modern "/path/to/retail-game"
+./rampage --modern "/path/to/retail-game"
 ```
 
-Omit `--modern` for the software renderer. Both renderers currently draw the world at full brightness. If you keep the game files in `gamedata/full/` and launch from the repository root, you can omit the directory argument. With a multi-configuration generator on Windows, the executable is typically `build/Release/rampage.exe`.
+On Windows, run `.\rampage.exe`. Omit the directory argument when using `gamedata/full/`. Omit `--modern` for the software renderer. Both renderers currently draw the world at full brightness. For a source build, the executable is typically `build/rampage` or `build/Release/rampage.exe`.
 
 Choose a difficulty and select **New Game** to play the briefing and enter Cyberdyne Ground Level. **Space**, **Esc**, or a left click skips the current cinematic sequence. During the victory ending, each press advances one clip.
 

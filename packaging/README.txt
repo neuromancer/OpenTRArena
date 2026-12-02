@@ -1,0 +1,25 @@
+OpenTRArena
+===========
+
+Unzip the entire archive into a writable folder. Copy GLOBAL.BSA and GAME.MIF
+from your full PC CD release of The Terminator: Rampage into gamedata/full/
+inside that folder. Copy the CD's .FLC files there as well to play the movies.
+
+Start rampage.exe on Windows or ./rampage on Linux and macOS. To use Vulkan
+and mouselook, add --modern. To use an existing installation, pass its path:
+
+    ./rampage --modern "/path/to/retail-game"
+    .\rampage.exe --modern "D:\Games\Rampage"
+
+Choose New Game to play. Esc opens Setup, where you can save or load.
+The Linux build targets Ubuntu 24.04 x86-64 or a compatible desktop system.
+Modern mode uses the system graphics driver on Windows and Linux and the
+bundled MoltenVK runtime on macOS.
+
+Controls, credits and build instructions:
+https://github.com/neuromancer/OpenTRArena#readme
+
+The matching source is available from the release tag. LICENSE.txt covers
+the port's source. The licenses directory contains notices for the bundled
+libraries, including libADLMIDI and its YMFM synthesizer. CMake pins the
+libADLMIDI source revision in cmake/Rampage.cmake.
