@@ -53,24 +53,32 @@ namespace Rampage
         int music = -1;          // Zero resumes exploration, 1..4 select a combat cue.
     };
 
-    enum class WeaponType { Beretta, Uzi };
+    enum class WeaponType { Beretta, Uzi, M16, AK47, Spas, HK95, M30, Vtec };
 
     struct WeaponInfo
     {
         const char *name, *raiseFile, *muzzleFile;
         int raiseFrames, firingFrames, minDamage, maxDamage, sound;
         bool automatic;
+        const char *reloadFile = nullptr;
+        int reloadFrames = 0;
     };
 
     // The retail weapon table at DS:35f1 and the associated CFA frame counts.
-    inline constexpr std::array<WeaponInfo, 2> Weapons = {{
+    inline constexpr std::array<WeaponInfo, 8> Weapons = {{
         {"Beretta", "UPBERTA.CFA", "MUZBERTA.CFA", 5, 3, 20, 50, 0, false},
-        {"Uzi 9mm", "UPUZI.CFA", "MUZUZI.CFA", 5, 2, 30, 60, 1, true}
+        {"Uzi 9mm", "UPUZI.CFA", "MUZUZI.CFA", 5, 2, 30, 60, 1, true},
+        {"M-16 Combat Rifle", "UPM16.CFA", "MUZM16.CFA", 7, 3, 25, 75, 2, true},
+        {"AK-47 Assault Rifle", "UPAK47.CFA", "MUZAK47.CFA", 5, 3, 50, 100, 3, true},
+        {"SPAS-12 Shotgun", "UPSPAS.CFA", "MUZSPAS.CFA", 5, 5, 60, 90, 5, false, "RESPAS.CFA", 5},
+        {"HK-95 Mini-Cannon", "UPHK95.CFA", "MUZHK95.CFA", 4, 4, 50, 100, 4, true},
+        {"M-30 Grenade Launcher", "UPM30.CFA", "MUZM30.CFA", 6, 6, 100, 200, 6, false, "REM30.CFA", 5},
+        {"V-Tec PPC", "UPVTEC.CFA", "MUZVTEC.CFA", 4, 2, 50, 200, 7, true}
     }};
 
     struct EquippedWeapon
     {
-        enum State { Raising, Ready, Firing, Lowering };
+        enum State { Raising, Ready, Firing, Lowering, Reloading };
         WeaponType type, next;
         WeaponAnimationInstance animation;
 
@@ -82,12 +90,13 @@ namespace Rampage
 
     enum class Pickup
     {
-        None, Uzi, Shells = 7, Bullets, Scatter, Concussion, HighExplosive,
+        None, Uzi, M16, AK47, Spas, HK95, M30, Shells, Bullets, Scatter, Concussion, HighExplosive,
         MedPack = 19, RepairPack, MedKit, RepairKit, Stimstick, Quickfix, AccessCard,
         FirstVtecPart = 26, LastVtecPart = 39
     };
 
     constexpr bool isVtecPart(Pickup item) { return item >= Pickup::FirstVtecPart && item <= Pickup::LastVtecPart; }
+    constexpr bool isGun(Pickup item) { return item >= Pickup::Uzi && item <= Pickup::M30; }
     constexpr int VtecPartCount = static_cast<int>(Pickup::LastVtecPart) - static_cast<int>(Pickup::FirstVtecPart) + 1;
     using VtecParts = std::bitset<VtecPartCount>;
 
@@ -103,11 +112,17 @@ namespace Rampage
         // Initial values from the retail player record at DS:2956.
         static constexpr std::array<int, 10> MaxArmor = {60, 85, 85, 120, 60, 60, 75, 75, 90, 90};
         std::array<int, 10> armor = MaxArmor;
-        int health = 100, ammunition = 643, shells = 46, scatter = 14, concussion = 17, highExplosive = 34;
+        enum Ammo { Bullets, Shells, Scatter, Concussion, HighExplosive, Charge };
+        std::array<int, 6> ammo = {643, 46, 14, 17, 34, 1000};
+        int health = 100, grenade = 0, watts = 100;
+        std::bitset<Weapons.size()> singleFire; // Manual fire selected for a switchable automatic.
         int score = 0, accessThrough = 0;
         std::bitset<Weapons.size()> weapons{1}; // Start with the Beretta.
         VtecParts vtecParts;
+        struct Cheats { bool enabled = false, fullMap = false, unlimitedAmmo = false, noDamage = false; } cheats;
         int totalArmor() const;
+        Ammo ammoType(WeaponType type) const;
+        bool automatic(WeaponType type) const;
     };
 
     struct ActorSystem

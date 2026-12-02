@@ -14,7 +14,13 @@
 namespace
 {
     using namespace Rampage;
-    constexpr int ScannerX = 252, ScannerY = 106, VitalsY = 164;
+    constexpr int ScannerX = 252, ScannerY = 106, VitalsY = 156;
+
+    int mapDirection(double angle)
+    {
+        const int heading = static_cast<int>(std::lround(128.0 - angle * (256.0 / std::numbers::pi)));
+        return ((heading + 16) & 511) >> 5; // Retail 16-way compass, zero toward +Y.
+    }
 
     // G.EXE 3f0b reads two 4-pixel glyphs per byte, 48 bytes per scanline.
     void loadHudFont(FontDefinition &font)
@@ -87,33 +93,46 @@ namespace
     }
 } // namespace
 
-Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level)
+Rampage::GameplayHud::WeaponArt &Rampage::GameplayHud::getWeaponArt(WeaponType type, const Palette &palette)
+{
+    const size_t i = static_cast<size_t>(type);
+    auto &art = weaponArt[i];
+    if (!art.raise.empty()) return art;
+    const auto &gun = Weapons[i];
+    CFAFile raise, muzzle, reload;
+    const auto load = [&](CFAFile &clip, const char *name, int count, std::vector<ScopedUiTextureRef> &textures) {
+        if (!clip.init(name) || clip.getImageCount() != count)
+            throw std::runtime_error(std::string("Invalid retail weapon animation ") + name);
+        for (int j = 0; j < count; ++j)
+            textures.emplace_back(makeTexture(renderer, clip.getWidth(), clip.getHeight(), clip.getPixels(j), &palette));
+    };
+    load(raise, gun.raiseFile, gun.raiseFrames, art.raise);
+    load(muzzle, gun.muzzleFile, 1 + gun.firingFrames, art.muzzle);
+    const auto state = [&](const std::string &name, const CFAFile &clip, const char *file, int first, int count, int step) {
+        const int index = art.definition.addState(name.c_str(), count * ActorSystem::Tick);
+        for (int j = 0; j < count; ++j)
+            art.definition.addFrame(index, TextureAsset(file, first + j * step), clip.getWidth(), clip.getHeight(),
+                                    clip.getXOffset(), clip.getYOffset());
+    };
+    state(WeaponAnimationUtils::STATE_UNSHEATHING, raise, gun.raiseFile, 0, gun.raiseFrames, 1);
+    state(WeaponAnimationUtils::STATE_IDLE, muzzle, gun.muzzleFile, 0, 1, 1);
+    state(WeaponAnimationUtils::STATE_FIRING, muzzle, gun.muzzleFile, 1, gun.firingFrames, 1);
+    state(WeaponAnimationUtils::STATE_SHEATHING, raise, gun.raiseFile, gun.raiseFrames - 1, gun.raiseFrames, -1);
+    if (gun.reloadFile)
+    {
+        load(reload, gun.reloadFile, gun.reloadFrames, art.reload);
+        state("Reloading", reload, gun.reloadFile, 0, gun.reloadFrames, 1);
+    }
+    const int width = TextRenderUtils::getLinePixelWidth(gun.name, font) + 1;
+    art.name = makeTexture(renderer, width, font.characterHeight + 1);
+    label(clearTexture(art.name), font, 0, 0, gun.name, palette[4]);
+    art.name.unlockTexels();
+    return art;
+}
+
+Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level) : renderer(renderer)
 {
     loadHudFont(font);
-    for (size_t i = 0; i < Weapons.size(); ++i)
-    {
-        const auto &gun = Weapons[i];
-        auto &art = weaponArt[i];
-        CFAFile raise, muzzle;
-        const auto load = [&](CFAFile &clip, const char *name, int count, std::vector<ScopedUiTextureRef> &textures) {
-            if (!clip.init(name) || clip.getImageCount() != count)
-                throw std::runtime_error(std::string("Invalid retail weapon animation ") + name);
-            for (int j = 0; j < count; ++j)
-                textures.emplace_back(makeTexture(renderer, clip.getWidth(), clip.getHeight(), clip.getPixels(j), &level.palette));
-        };
-        load(raise, gun.raiseFile, gun.raiseFrames, art.raise);
-        load(muzzle, gun.muzzleFile, 1 + gun.firingFrames, art.muzzle);
-        const auto state = [&](const std::string &name, const CFAFile &clip, const char *file, int first, int count, int step) {
-            const int index = art.definition.addState(name.c_str(), count * ActorSystem::Tick);
-            for (int j = 0; j < count; ++j)
-                art.definition.addFrame(index, TextureAsset(file, first + j * step), clip.getWidth(), clip.getHeight(),
-                                        clip.getXOffset(), clip.getYOffset());
-        };
-        state(WeaponAnimationUtils::STATE_UNSHEATHING, raise, gun.raiseFile, 0, gun.raiseFrames, 1);
-        state(WeaponAnimationUtils::STATE_IDLE, muzzle, gun.muzzleFile, 0, 1, 1);
-        state(WeaponAnimationUtils::STATE_FIRING, muzzle, gun.muzzleFile, 1, gun.firingFrames, 1);
-        state(WeaponAnimationUtils::STATE_SHEATHING, raise, gun.raiseFile, gun.raiseFrames - 1, gun.raiseFrames, -1);
-    }
     IMGFile image;
     if (!image.init("TARGET.IMG"))
     {
@@ -141,8 +160,68 @@ Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level)
         }
     }
     readouts = makeTexture(renderer, ScreenWidth, 60);
-    vitals = makeTexture(renderer, 14, ScreenHeight - VitalsY);
+    vitals = makeTexture(renderer, 32, ScreenHeight - VitalsY);
     scanner = makeTexture(renderer, ScreenWidth - ScannerX, ScreenHeight - ScannerY);
+    // Retail 11a4 initializes the flat palette and then maps each INF item to its flat index.
+    for (size_t i = 0; i < flatColors.size(); i += 4) flatColors[i] = 0x68;
+    constexpr uint8_t itemColors[] = {0x9E, 0xA5, 0x61, 0xE4, 0x3E};
+    for (int i = 0; i < static_cast<int>(level.itemFlats.size()); ++i)
+    {
+        const int flat = level.itemFlats[i];
+        if (flat < 0 || flat >= static_cast<int>(flatColors.size())) continue;
+        if (i >= 40) flatColors[flat] = flatColors[i - 40];
+        else
+        {
+            constexpr int ends[] = {7, 12, 19, 26, 40};
+            flatColors[flat] = itemColors[std::upper_bound(std::begin(ends), std::end(ends), i) - std::begin(ends)];
+        }
+    }
+}
+
+void Rampage::GameplayHud::drawFullMap(const Level &level, const Camera &camera)
+{
+    const int w = level.width, h = level.height;
+    if (fullMap.get() < 0) fullMap = makeTexture(renderer, w + 2, h + 2);
+    auto lock = fullMap.lockTexels();
+    if (!lock.isValid()) throw std::runtime_error("Could not update the full floor map");
+    auto pixels = lock.getTexels32();
+    const auto &pal = level.palette;
+    pixels.fill(Colors::Black.toRGBA()); // The VGA map background uses an opaque palette zero.
+    // Retail 0c39 places one pixel per MAP1 cell in the upper-right, with X reversed.
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const uint16_t word = level.walls[y * w + x];
+            uint8_t color = 0;
+            switch (word >> 12)
+            {
+            case 8:
+                // Simulated enemy spawns remain in MAP1. Draw their current positions below.
+                if ((word >> 8) == 0x80 && ((word & 255) == level.itemFlats[12] || (word & 255) == level.itemFlats[13])) break;
+                [[fallthrough]];
+            case 14: case 15: color = flatColors[word & 255]; break;
+            case 10: color = 1; break;
+            case 11: color = 0x40; break;
+            case 12: break;
+            default: if (word != 0) color = 8; break;
+            }
+            if (color != 0) pixels.set(w - x, y + 1, pal[color].toRGBA());
+        }
+    const int x = w - static_cast<int>(camera.x), y = static_cast<int>(camera.y) + 1;
+    pixels.set(x, y, pal[14].toRGBA());
+    constexpr int dx[] = {0, -1, -2, -2, -2, -2, -2, -1, 0, 1, 2, 2, 2, 2, 2, 1};
+    constexpr int dy[] = {2, 2, 2, 1, 0, -1, -2, -2, -2, -2, -2, -1, 0, 1, 2, 2};
+    const int direction = mapDirection(camera.angle);
+    const int tx = x + dx[direction], ty = y + dy[direction];
+    if (tx >= 0 && tx < w + 2 && ty >= 0 && ty < h + 2) pixels.set(tx, ty, pal[6].toRGBA());
+    for (size_t i = 0; i < level.actors.instances.size(); ++i)
+    {
+        const Actor &a = level.actors.instances[i];
+        if (!level.actors.defeated.test(i))
+            pixels.set(w - a.position.x / ActorSystem::Units, 1 + a.position.y / ActorSystem::Units,
+                       pal[a.active ? 0x61 : 0x63].toRGBA());
+    }
+    fullMap.unlockTexels();
 }
 
 void Rampage::GameplayHud::drawMap(Span2D<uint32_t> pixels, const Level &level, const MapView &map) const
@@ -200,19 +279,21 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
     const ActorSystem &actors = level.actors;
     const auto &pal = level.palette;
     const PlayerStats &stats = actors.stats;
-    const std::array counts = {stats.score, stats.ammunition, stats.shells,
-                               stats.scatter, stats.concussion, stats.highExplosive};
+    const auto ammo = stats.ammoType(actors.weapon.type);
+    const bool ppc = ammo == PlayerStats::Charge;
+    const std::array counts = {stats.score, stats.ammo[0], stats.ammo[1], stats.ammo[2], stats.ammo[3], stats.ammo[4], stats.watts};
     const bool access = level.requiresAccessCard() && stats.accessThrough >= level.number;
-    const bool automatic = actors.weapon.info().automatic;
-    if (counts != lastReadouts || access != lastAccess || automatic != lastAutomatic || state.notice != lastNotice)
+    const bool automatic = stats.automatic(actors.weapon.type);
+    if (counts != lastReadouts || ammo != lastAmmo || access != lastAccess || automatic != lastAutomatic || state.notice != lastNotice)
     {
         auto pixels = clearTexture(readouts);
         label(pixels, font, 5, 4, level.name, pal[4]);
-        constexpr const char *names[] = {"SCORE: ", "AMMO: ", "SHEL: ", "SCAT: ", "CONC: ", "HIEX: "};
-        const std::array colors = {4, automatic ? 14 : 4, 8, 8, 8, 8};
-        for (size_t i = 0; i < counts.size(); ++i)
+        constexpr const char *names[] = {"SCORE: ", "AMMO: ", "SHEL: ", "SCAT: ", "CONC: ", "HIEX: ", "HEAT: "};
+        for (int i = 0; i < (ppc ? 7 : 6); ++i)
         {
-            label(pixels, font, 5, 10 + static_cast<int>(i) * 6, names[i] + std::to_string(counts[i]), pal[colors[i]]);
+            int color = i == 0 ? 4 : 8;
+            if (i == 1 + ammo) color = automatic ? 14 : 4;
+            label(pixels, font, 5, 10 + i * 6, names[i] + std::to_string(counts[i]), pal[color]);
         }
         if (access) label(pixels, font, 10, 52, "ACCESS", pal[4]);
         if (!state.notice.text.empty())
@@ -223,25 +304,27 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         }
         readouts.unlockTexels();
         lastReadouts = counts;
+        lastAmmo = ammo;
         lastAccess = access;
         lastAutomatic = automatic;
         lastNotice = state.notice;
     }
 
-    const Int2 heights(std::clamp((stats.health + 3) / 4, 0, 25), std::clamp(stats.totalArmor() / 32, 0, 25));
+    const std::array heights = {(stats.health + 3) / 4, stats.totalArmor() / 32, ppc ? stats.ammo[PlayerStats::Charge] / 32 : -1};
     if (heights != lastVitals)
     {
         auto pixels = clearTexture(vitals);
         const auto bar = [&](int x, int height, Color color, const char *name) {
-            fill(pixels, x - 1, 1, 4, 1, color);
+            if (x != 12) fill(pixels, x - 1, 165 - VitalsY, 4, 1, color);
             if (height > 0)
             {
-                fill(pixels, x, 26 - height, 3, height, color);
-                TextRenderUtils::drawTextLine(name, font, x, 27, color, nullptr, nullptr, pixels);
+                fill(pixels, x, 190 - VitalsY - height, 3, height, color);
+                TextRenderUtils::drawTextLine(name, font, x, 191 - VitalsY, color, nullptr, nullptr, pixels);
             }
         };
-        bar(4, heights.x, pal[2], "H");
-        bar(8, heights.y, pal[1], "A");
+        bar(4, heights[0], pal[2], "H");
+        bar(8, heights[1], pal[1], "A");
+        if (ppc) bar(12, heights[2], pal[4], "HEAT");
         vitals.unlockTexels();
         lastVitals = heights;
     }
@@ -258,7 +341,7 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         elements.emplace_back(texture.get(), dest);
     };
     const auto &gun = actors.weapon;
-    const auto &art = weaponArt[static_cast<size_t>(gun.type)];
+    const auto &art = getWeaponArt(gun.type, pal);
     const auto &frame = art.definition.frames[WeaponAnimationUtils::getFrameIndex(gun.animation, art.definition)];
     Int2 gunAt(frame.xOffset, frame.yOffset);
     if (state.walking)
@@ -268,10 +351,11 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         gunAt = gunAt + Int2(bobX[state.bobPhase], bobY[state.bobPhase]);
     }
     const int pose = gun.animation.currentStateIndex;
-    const auto &clip = pose == EquippedWeapon::Raising || pose == EquippedWeapon::Lowering ? art.raise : art.muzzle;
+    const auto &clip = pose == EquippedWeapon::Raising || pose == EquippedWeapon::Lowering ? art.raise :
+                       (pose == EquippedWeapon::Reloading ? art.reload : art.muzzle);
     add(clip[frame.textureAsset.index], gunAt, 0, bottom);
 
-    ScannerView view{std::nullopt, -1, 0, gun.type};
+    ScannerView view{std::nullopt, -1, 0};
     if (state.showTarget && state.target >= 0)
     {
         const auto &target = actors.instances[state.target];
@@ -287,9 +371,8 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
     }
     if (view.target < 0 && state.showMap)
     {
-        const int heading = static_cast<int>(std::lround(128.0 - camera.angle * (256.0 / std::numbers::pi)));
-        view.map = MapView{
-            {static_cast<int>(camera.x), static_cast<int>(camera.y)}, ((heading + 16) & 511) >> 6, level.wallRevision};
+        view.map = MapView{{static_cast<int>(camera.x), static_cast<int>(camera.y)},
+                           mapDirection(camera.angle) / 2, level.wallRevision};
     }
     if (view != lastScanner)
     {
@@ -308,12 +391,17 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
             }
             label(pixels, font, 9, 65, target.type == ActorType::Skimmer ? "Skimmer" : "Seeker", pal[4]);
         }
-        label(pixels, font, 30, 83, gun.info().name, pal[4]);
         scanner.unlockTexels();
         lastScanner = view;
     }
     add(readouts, {0, 0}, -canvas.x, -canvas.y);
     add(vitals, {0, VitalsY}, -canvas.x, bottom);
     add(scanner, {ScannerX, ScannerY}, right, bottom);
+    add(art.name, {311 - art.name.getWidth(), 189}, right, bottom);
+    if (stats.cheats.fullMap)
+    {
+        drawFullMap(level, camera);
+        add(fullMap, {ScreenWidth - fullMap.getWidth(), 0}, right, -canvas.y);
+    }
     return elements;
 }

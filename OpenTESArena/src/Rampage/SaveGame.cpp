@@ -18,7 +18,7 @@ namespace
     using namespace Rampage;
 
     constexpr std::string_view Magic = "OpenTRArena save ";
-    constexpr int SaveVersion = 2;
+    constexpr int SaveVersion = 3;
 
     void require(bool valid)
     {
@@ -108,8 +108,7 @@ namespace
         auto &h = g.hud;
         auto &stats = g.level->actors.stats;
         io.fields(g.difficulty, g.touchingStair, c.x, c.y, c.angle, c.pitch, c.elevation);
-        io.fields(stats.health, stats.ammunition, stats.shells, stats.scatter, stats.concussion,
-                  stats.highExplosive, stats.accessThrough);
+        io.fields(stats.health, stats.ammo[0], stats.ammo[1], stats.ammo[2], stats.ammo[3], stats.ammo[4], stats.accessThrough);
         for (auto &part : stats.armor) io.fields(part);
         io.fields(h.target, h.bobPhase, h.walking, h.showMap, h.showTarget, h.noticeSeconds,
                   h.notice.color, std::quoted(h.notice.text));
@@ -150,6 +149,9 @@ namespace
         out.fields(level.elapsed, actors.ticks, actors.random.getSeed(), actors.combatMusic);
         out.fields(actors.stats.weapons, actors.stats.vtecParts, static_cast<int>(actors.weapon.type),
                    static_cast<int>(actors.weapon.next));
+        const auto &s = actors.stats;
+        out.fields(s.cheats.enabled, s.cheats.fullMap, s.cheats.unlimitedAmmo, s.cheats.noDamage,
+                   s.ammo[PlayerStats::Charge], s.watts, s.grenade, s.singleFire);
         writeAnimation(out, actors.weapon.animation);
         out.fields(actors.weapon.animation.nextStateIndex);
         for (int floor = 1; floor <= level.floorCount; ++floor)
@@ -270,7 +272,7 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
     require(game.difficulty >= 0 && game.difficulty < 3 && c.x >= 0 && c.x < width && c.y >= 0 && c.y < height &&
             std::isfinite(c.angle) && std::abs(c.pitch) <= std::numbers::pi / 2 && c.elevation >= 0 && c.elevation <= 128 &&
             s.health > 0 && s.health <= 100 && s.accessThrough >= 0 && s.accessThrough <= floorCount &&
-            s.ammunition >= 0 && s.shells >= 0 && s.scatter >= 0 && s.concussion >= 0 && s.highExplosive >= 0 &&
+            std::all_of(s.ammo.begin(), s.ammo.end(), [](int n) { return n >= 0; }) &&
             h.target >= -1 && h.target < count && h.bobPhase >= 0 && h.bobPhase < 16 &&
             h.notice.color >= 0 && h.notice.color < 256 && printable(h.notice.text) && h.notice.text.size() <= 43 &&
             std::isfinite(h.noticeSeconds));
@@ -291,10 +293,20 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
         actors.weapon = EquippedWeapon(static_cast<WeaponType>(current));
         actors.weapon.next = static_cast<WeaponType>(next);
     }
+    if (in.version >= 3)
+    {
+        auto &p = actors.stats;
+        in.fields(p.cheats.enabled, p.cheats.fullMap, p.cheats.unlimitedAmmo, p.cheats.noDamage,
+                  p.ammo[PlayerStats::Charge], p.watts, p.grenade, p.singleFire);
+        require(p.ammo[PlayerStats::Charge] >= 0 && p.ammo[PlayerStats::Charge] <= 1000 &&
+                p.watts >= 50 && p.watts <= 200 && p.watts % 50 == 0 && p.grenade >= 0 && p.grenade < 3 &&
+                (p.cheats.enabled || !(p.cheats.fullMap || p.cheats.noDamage || p.cheats.unlimitedAmmo)));
+    }
     auto &weapon = actors.weapon.animation;
     readAnimation(in, weapon);
     in.fields(weapon.nextStateIndex);
-    constexpr int nextStates[] = {EquippedWeapon::Ready, -1, EquippedWeapon::Ready, EquippedWeapon::Raising};
+    const int afterFiring = actors.weapon.info().reloadFrames > 0 ? EquippedWeapon::Reloading : EquippedWeapon::Ready;
+    const int nextStates[] = {EquippedWeapon::Ready, -1, afterFiring, EquippedWeapon::Raising, EquippedWeapon::Ready};
     require(weapon.nextStateIndex == nextStates[weapon.currentStateIndex]);
     require((weapon.currentStateIndex == EquippedWeapon::Lowering) == (actors.weapon.type != actors.weapon.next));
     for (int floor = 1; floor <= floorCount; ++floor)
@@ -313,6 +325,7 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
         if (item == Pickup::None) continue;
         // Version 1 listed only supplies and cards. Its other map objects are still at their retail placements.
         if (in.version == 1 && (item == Pickup::Uzi || isVtecPart(item))) continue;
+        if (in.version < 3 && item >= Pickup::M16 && item <= Pickup::M30) continue;
         if (cell == nextPickup) in.fields(nextPickup);
         else level.walls[cell] = 0;
     }
@@ -333,8 +346,9 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
 
     const auto inMap = [&](Int2 p) { return p.x >= 0 && p.x < width * ActorSystem::Units &&
                                            p.y >= 0 && p.y < height * ActorSystem::Units; };
-    for (Actor &actor : actors.instances)
+    for (size_t i = 0; i < actors.instances.size(); ++i)
     {
+        Actor &actor = actors.instances[i];
         int type;
         Int2 waypoint;
         in.fields(type, waypoint.x, waypoint.y);
@@ -348,7 +362,8 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
         require(inMap(actor.position) && actor.heading >= 0 && actor.heading < 512 &&
                 actor.hoverPhase >= 0 && actor.hoverPhase < (actor.type == ActorType::Seeker ? 64 : 17) &&
                 actor.hoverPattern >= 0 && actor.hoverPattern < 8 && actor.cooldown >= 0 &&
-                actor.health >= -100 && actor.health <= actor.maxHealth() && std::abs(double(actor.elevation)) <= 32768);
+                (actor.health >= 0 || actors.defeated.test(i)) && actor.health <= actor.maxHealth() &&
+                std::abs(double(actor.elevation)) <= 32768);
         readAnimation(in, actor.animation);
     }
     in.stream >> std::ws;

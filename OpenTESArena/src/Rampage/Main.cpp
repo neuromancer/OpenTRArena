@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -140,12 +141,22 @@ namespace
         Frame slots = loadMenu("LOADSAVE.MNU");
         Frame schematic;
         SaveMenu saveMenu;
+        const bool unlockCheatsAtLaunch;
         uint64_t levelGeneration = 0;
         Screen screen = Screen::MainMenu, returnFromSetup = Screen::MainMenu, returnFromSlots = Screen::MainMenu;
         bool running = true, freeLook = false;
+        std::optional<int> startFloor;
         std::string message;
 
-        explicit Game(const fs::path &saves) : saveMenu(saves) {}
+        explicit Game(const fs::path &saves, bool unlockCheats = false) : saveMenu(saves), unlockCheatsAtLaunch(unlockCheats) {}
+
+        void enterLevel()
+        {
+            if (unlockCheatsAtLaunch) level->actors.stats.cheats.enabled = true;
+            ++levelGeneration;
+            screen = Screen::Level;
+            message.clear();
+        }
 
         void showSchematic(bool list)
         {
@@ -179,9 +190,8 @@ namespace
             if (result == SaveMenu::Result::Back) back();
             else if (result == SaveMenu::Result::Loaded)
             {
-                ++levelGeneration;
-                screen = Screen::Level;
-                message.clear();
+                startFloor.reset();
+                enterLevel();
                 audio.stopSounds();
                 EncounterEvents events;
                 events.music = level->actors.combatMusic;
@@ -191,15 +201,29 @@ namespace
 
         void newGame()
         {
-            level = loadLevel();
+            PlayerStats initial;
+            if (level) initial.cheats = level->actors.stats.cheats;
+            if (initial.cheats.noDamage) initial.weapons.set(); // Retail new-game routine 4025.
+            if (startFloor) initial.accessThrough = *startFloor - 1;
+            level = loadLevel(startFloor, initial);
             defeatedOnFloor.clear();
             touchingStair = false;
-            ++levelGeneration;
             // Retail heading 0x80 has a positive X and zero Y forward component.
             camera = {level->startX, level->startY, 0.0};
+            if (startFloor)
+            {
+                // Retail 040d scans MAP1 from (50,50) for an empty cell when launched with @N.
+                const int start = std::min(50, level->height - 1) * level->width + std::min(50, level->width - 1);
+                const auto it = std::find(level->walls.begin() + start, level->walls.end(), 0);
+                if (it != level->walls.end())
+                {
+                    const int cell = static_cast<int>(it - level->walls.begin());
+                    camera = {cell % level->width + 0.5, cell / level->width + 0.5, 0.0};
+                }
+                startFloor.reset();
+            }
             hud = {};
-            screen = Screen::Level;
-            message.clear();
+            enterLevel();
             audio.playMusic(explorationMusic(level->number), true);
             // Prime enemy visibility while keeping the first weapon frame on screen.
             updateLevel(ActorSystem::Tick);
@@ -262,7 +286,8 @@ namespace
             for (const int slot : events.sounds)
             {
                 const auto &name = level->sounds[slot];
-                if (gun.automatic && slot == gun.sound && audio.anyPlayingSounds(name)) continue;
+                if (level->actors.stats.automatic(level->actors.weapon.type) &&
+                    (slot == gun.sound || slot == 40) && audio.anyPlayingSounds(level->sounds[gun.sound])) continue;
                 audio.playSoundOneShot(name);
             }
             if (events.music >= 0)
@@ -487,9 +512,26 @@ namespace
             {
                 hud.showTarget = !hud.showTarget;
             }
-            else if (screen == Screen::Level && (k == SDLK_F1 || k == SDLK_F2))
+            else if (screen == Screen::Level && k >= SDLK_F1 && k <= SDLK_F8)
             {
-                level->actors.selectWeapon(k == SDLK_F1 ? WeaponType::Beretta : WeaponType::Uzi);
+                auto &actors = level->actors;
+                if (k == SDLK_F8 && actors.stats.vtecParts.all()) actors.stats.weapons.set(static_cast<size_t>(WeaponType::Vtec));
+                actors.selectWeapon(static_cast<WeaponType>(k - SDLK_F1));
+            }
+            else if (screen == Screen::Level && (k == SDLK_EQUALS || k == SDLK_PLUS || k == SDLK_MINUS ||
+                                                 k == SDLK_KP_PLUS || k == SDLK_KP_MINUS))
+            {
+                auto &actors = level->actors;
+                const int step = (k == SDLK_MINUS || k == SDLK_KP_MINUS) ? -1 : 1;
+                if (actors.weapon.type == WeaponType::M30) actors.stats.grenade = std::clamp(actors.stats.grenade + step, 0, 2);
+                if (actors.weapon.type == WeaponType::Vtec) actors.stats.watts = std::clamp(actors.stats.watts + 50 * step, 50, 200);
+            }
+            else if (screen == Screen::Level && k == SDLK_f)
+            {
+                auto &actors = level->actors;
+                const auto type = actors.weapon.type;
+                if (type == WeaponType::M16 || type == WeaponType::AK47 || type == WeaponType::Vtec)
+                    actors.stats.singleFire.flip(static_cast<size_t>(type));
             }
             else if (screen == Screen::Level && k == SDLK_v) showSchematic(false);
             else if (screen == Screen::Setup)
@@ -541,8 +583,9 @@ namespace
                 return base + " - " + message;
             }
             if (screen != Screen::Level) return base;
-            return base + " - " + level->name + " | Health " + std::to_string(level->actors.stats.health) +
-                   " | " + level->actors.weapon.info().name + " " + std::to_string(level->actors.stats.ammunition);
+            const auto &actors = level->actors;
+            return base + " - " + level->name + " | Health " + std::to_string(actors.stats.health) + " | " +
+                   actors.weapon.info().name + " " + std::to_string(actors.stats.ammo[actors.stats.ammoType(actors.weapon.type)]);
         }
     };
 
@@ -706,6 +749,79 @@ namespace
         }
     };
 
+    struct CheatInput
+    {
+        std::bitset<SDL_NUM_SCANCODES> held;
+        std::optional<std::chrono::steady_clock::time_point> ctrlPressed;
+        bool waiting = false;
+
+        bool ctrlDown() const { return held[SDL_SCANCODE_LCTRL] || held[SDL_SCANCODE_RCTRL]; }
+
+        bool handle(Game &game, SDL_Scancode code, bool down)
+        {
+            if (code <= SDL_SCANCODE_UNKNOWN || code >= SDL_NUM_SCANCODES) return false;
+            const bool hadCtrl = ctrlDown();
+            held.set(code, down);
+            const bool ctrl = ctrlDown();
+            // Retail 0ba9 polls the physical scan codes. After accepting a chord it waits for Ctrl and O to be up.
+            if (waiting)
+            {
+                waiting = ctrl || held[SDL_SCANCODE_O];
+                return true;
+            }
+            auto &stats = game.level->actors.stats;
+            auto &cheats = stats.cheats;
+            if (!cheats.enabled)
+            {
+                if (!(held[SDL_SCANCODE_R] && held[SDL_SCANCODE_G] && held[SDL_SCANCODE_K] && held[SDL_SCANCODE_O]))
+                    return false;
+                cheats.enabled = true;
+                waiting = true;
+                return true;
+            }
+            if (ctrl)
+            {
+                if (held[SDL_SCANCODE_1]) cheats.fullMap = !cheats.fullMap;
+                else if (held[SDL_SCANCODE_2]) cheats.unlimitedAmmo = !cheats.unlimitedAmmo;
+                else if (held[SDL_SCANCODE_3]) cheats.noDamage = !cheats.noDamage;
+                else if (held[SDL_SCANCODE_4]) stats.weapons.set();
+                else if (held[SDL_SCANCODE_5])
+                {
+                    stats.accessThrough = std::max(stats.accessThrough, game.level->number);
+                    game.touchingStair = false;
+                }
+                else
+                {
+                    if (!hadCtrl) ctrlPressed = std::chrono::steady_clock::now();
+                    return code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL;
+                }
+                ctrlPressed.reset();
+                waiting = true;
+                return true;
+            }
+            if (hadCtrl)
+            {
+                if (ctrlPressed) game.fire(); // A tap without a cheat chord.
+                ctrlPressed.reset();
+                return true;
+            }
+            return false;
+        }
+
+        bool triggerHeld(Game &game)
+        {
+            if (game.screen != Screen::Level || !ctrlDown() || waiting) return false;
+            if (ctrlPressed)
+            {
+                // Give a Ctrl-first chord two game ticks before treating a sustained press as the fire button.
+                if (std::chrono::steady_clock::now() - *ctrlPressed < std::chrono::duration<double>(2 * ActorSystem::Tick)) return false;
+                game.fire();
+                ctrlPressed.reset();
+            }
+            return true;
+        }
+    };
+
     void play(Game &game, bool modern)
     {
         Display display(modern, false);
@@ -719,6 +835,7 @@ namespace
         bool focused = (SDL_GetWindowFlags(display.window.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
         bool captured = false;
         bool mouseFiring = false;
+        CheatInput cheatInput;
         bool enteringText = false;
         SDL_StopTextInput();
         const auto syncMouse = [&]() {
@@ -744,11 +861,16 @@ namespace
                 {
                     game.running = false;
                 }
-                else if (e.type == SDL_KEYDOWN)
+                else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP)
                 {
-                    const auto key = e.key.keysym.sym;
-                    if (!e.key.repeat || (game.screen == Screen::Slots &&
-                        (key == SDLK_UP || key == SDLK_DOWN || key == SDLK_BACKSPACE))) game.key(key);
+                    auto key = e.key.keysym.sym;
+                    const bool down = e.type == SDL_KEYDOWN;
+                    const auto scan = e.key.keysym.scancode != SDL_SCANCODE_UNKNOWN ? e.key.keysym.scancode : SDL_GetScancodeFromKey(key);
+                    if (wasPlaying && scan == SDL_SCANCODE_EQUALS) key = SDLK_EQUALS;
+                    if (wasPlaying && scan == SDL_SCANCODE_MINUS) key = SDLK_MINUS;
+                    const bool consumed = wasPlaying && !e.key.repeat && cheatInput.handle(game, scan, down);
+                    if (focused && down && !consumed && (!e.key.repeat || (game.screen == Screen::Slots &&
+                        (key == SDLK_UP || key == SDLK_DOWN || key == SDLK_BACKSPACE)))) game.key(key);
                 }
                 else if (e.type == SDL_TEXTINPUT && enteringText)
                 {
@@ -773,7 +895,7 @@ namespace
                         display.renderer.resize(e.window.data1, e.window.data2);
                     }
                 }
-                else if (e.type == SDL_MOUSEMOTION && captured)
+                else if (e.type == SDL_MOUSEMOTION && captured && !cheatInput.waiting)
                 {
                     display.mouseLook(game.camera, Int2(e.motion.xrel, e.motion.yrel));
                 }
@@ -781,7 +903,7 @@ namespace
                 {
                     if (game.screen == Screen::Level)
                     {
-                        if (focused)
+                        if (focused && !cheatInput.waiting)
                         {
                             mouseFiring = game.click(0, 0);
                         }
@@ -799,6 +921,7 @@ namespace
                 }
                 if ((e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) ||
                     !focused || game.screen != Screen::Level) mouseFiring = false;
+                if (!focused || game.screen != Screen::Level) cheatInput = {};
                 syncMouse();
                 if (!wasPlaying && focused && game.screen == Screen::Level) last = std::chrono::steady_clock::now();
                 const bool editing = focused && game.screen == Screen::Slots && game.saveMenu.editing();
@@ -825,7 +948,7 @@ namespace
             const double elapsed = std::chrono::duration<double>(now - last).count();
             const double dt = std::min(elapsed, 0.05);
             last = now;
-            if (game.screen == Screen::Level && focused)
+            if (game.screen == Screen::Level && focused && !cheatInput.waiting)
             {
                 const uint8_t *keys = SDL_GetKeyboardState(nullptr);
                 game.camera.angle += (keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT]) * 2.4 * dt;
@@ -837,9 +960,13 @@ namespace
                 const Double2 before(game.camera.x, game.camera.y);
                 game.movePlayer(forward * speed, sideways * speed);
                 const bool walking = before != Double2(game.camera.x, game.camera.y);
-                const bool triggerHeld = mouseFiring || keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL];
+                const bool triggerHeld = cheatInput.triggerHeld(game) || mouseFiring;
                 game.updateLevel(std::min(elapsed, 0.25), walking, triggerHeld);
-                if (game.screen != Screen::Level) mouseFiring = false;
+                if (game.screen != Screen::Level)
+                {
+                    mouseFiring = false;
+                    cheatInput = {};
+                }
                 syncMouse();
             }
 
@@ -937,11 +1064,11 @@ namespace
         };
         constexpr double south = std::numbers::pi / 2, north = -south;
         game.camera = {16.5, 29.95, south};
-        const int before = game.level->actors.stats.ammunition;
+        const int before = game.level->actors.stats.ammo[PlayerStats::Bullets];
         game.movePlayer(0.12, 0);
-        const int ammo = game.level->actors.stats.ammunition;
+        const int ammo = game.level->actors.stats.ammo[PlayerStats::Bullets];
         game.movePlayer(0, 0);
-        if (ammo < before + 10 || ammo > before + 30 || game.level->actors.stats.ammunition != ammo)
+        if (ammo < before + 10 || ammo > before + 30 || game.level->actors.stats.ammo[PlayerStats::Bullets] != ammo)
         {
             throw std::runtime_error("Ground Level ammunition pickup was missed or collected twice");
         }
@@ -981,7 +1108,7 @@ namespace
         cross(4, 43, south, 5);
         cross(4, 43, south, 4);
         if (game.level->pickupAt(21 * game.level->width + 51) != Pickup::None ||
-            game.level->actors.stats.ammunition != ammo || game.level->actors.stats.score != score + 300)
+            game.level->actors.stats.ammo[PlayerStats::Bullets] != ammo || game.level->actors.stats.score != score + 300)
         {
             throw std::runtime_error("Backtracking lost inventory or restored a cleared access card");
         }
@@ -1041,6 +1168,24 @@ namespace
             slots[0].score != actors.stats.score) throw std::runtime_error("Incorrect save directory listing");
         game.key(SDLK_ESCAPE);
         game.key(SDLK_ESCAPE);
+
+        auto launched = std::make_unique<Game>(directory, true);
+        const auto checkShortcut = [&]() {
+            if (launched->screen != Screen::Level) throw std::runtime_error("Expected gameplay with --cheats");
+            const auto &stats = launched->level->actors.stats;
+            if (!stats.cheats.enabled || stats.cheats.fullMap || stats.cheats.unlimitedAmmo || stats.cheats.noDamage ||
+                stats.weapons.count() != 1) throw std::runtime_error("--cheats changed a starting effect or weapon");
+            CheatInput keys;
+            keys.handle(*launched, SDL_SCANCODE_4, true);
+            keys.handle(*launched, SDL_SCANCODE_LCTRL, true);
+            if (!stats.weapons.all()) throw std::runtime_error("Ctrl+4 still required RGKO with --cheats");
+        };
+        launched->key(SDLK_n);
+        checkShortcut();
+        launched->key(SDLK_ESCAPE);
+        launched->key(SDLK_l);
+        launched->key(SDLK_RETURN);
+        checkShortcut();
 
         auto restart = std::make_unique<Game>(directory);
         restart->freeLook = game.freeLook;
@@ -1136,12 +1281,12 @@ namespace
         step(6);
         game.key(SDLK_F2);
         if (actors.weapon.next != WeaponType::Beretta) throw std::runtime_error("Selected an unowned Uzi");
-        const int bullets = actors.stats.ammunition, score = actors.stats.score;
+        const int bullets = actors.stats.ammo[PlayerStats::Bullets], score = actors.stats.score;
         collect(90, 70);
-        if (!actors.stats.weapons.all() || actors.weapon.next != WeaponType::Uzi ||
+        if (actors.stats.weapons.to_ulong() != 3 || actors.weapon.next != WeaponType::Uzi ||
             actors.weapon.animation.currentStateIndex != EquippedWeapon::Lowering ||
             game.level->pickupAt(70 * game.level->width + 90) != Pickup::None ||
-            actors.stats.ammunition != bullets || actors.stats.score != score)
+            actors.stats.ammo[PlayerStats::Bullets] != bullets || actors.stats.score != score)
             throw std::runtime_error("Incorrect floor 2 Uzi pickup");
 
         const auto file = directory / "equipment";
@@ -1156,7 +1301,7 @@ namespace
             captureView(display, game)[ammoLabel] != game.level->palette[14].toRGBA())
             throw std::runtime_error("Uzi did not finish drawing after pickup or load");
         collect(16, 81);
-        if (game.level->pickupAt(81 * game.level->width + 16) != Pickup::Uzi || actors.stats.ammunition != bullets)
+        if (game.level->pickupAt(81 * game.level->width + 16) != Pickup::Uzi || actors.stats.ammo[PlayerStats::Bullets] != bullets)
             throw std::runtime_error("Duplicate Uzi changed the inventory");
         game.key(SDLK_F1);
         game.key(SDLK_F2); // Cannot interrupt a weapon change.
@@ -1166,7 +1311,7 @@ namespace
             throw std::runtime_error("Could not switch back to Beretta");
         game.key(SDLK_LCTRL);
         step(5, true);
-        if (actors.stats.ammunition != bullets - 1) throw std::runtime_error("Beretta repeated while held");
+        if (actors.stats.ammo[PlayerStats::Bullets] != bullets - 1) throw std::runtime_error("Beretta repeated while held");
         game.key(SDLK_F2);
         step(12);
 
@@ -1198,21 +1343,105 @@ namespace
         auto &gear = saved.level->actors;
         if (gear.weapon.type != WeaponType::Uzi || gear.stats.weapons != actors.stats.weapons ||
             gear.stats.vtecParts != actors.stats.vtecParts || saved.level->walls != game.level->walls ||
-            gear.stats.ammunition != bullets - 2 || gear.weapon.animation.currentStateIndex != EquippedWeapon::Firing)
+            gear.stats.ammo[PlayerStats::Bullets] != bullets - 2 || gear.weapon.animation.currentStateIndex != EquippedWeapon::Firing)
             throw std::runtime_error("Save lost floor 2 equipment or the active Uzi burst");
         saved.level->update(saved.camera, ActorSystem::Tick, events);
         step(1);
-        if (gear.stats.ammunition != bullets - 3 || actors.stats.ammunition != gear.stats.ammunition)
+        if (gear.stats.ammo[PlayerStats::Bullets] != bullets - 3 || actors.stats.ammo[PlayerStats::Bullets] != gear.stats.ammo[PlayerStats::Bullets])
             throw std::runtime_error("Releasing or loading interrupted the second Uzi round");
         step(4, true);
         step(2);
-        if (actors.stats.ammunition != bullets - 7) throw std::runtime_error("Incorrect held Uzi fire rate");
+        if (actors.stats.ammo[PlayerStats::Bullets] != bullets - 7) throw std::runtime_error("Incorrect held Uzi fire rate");
         collect(46, 6);
         if (game.screen != Screen::Level || actors.stats.vtecParts.count() != 1 ||
             game.level->pickupAt(6 * game.level->width + 46) != Pickup::None)
             throw std::runtime_error("Duplicate V-Tec pickup reopened the schematic");
         fs::remove(file);
         game.newGame();
+    }
+
+    void checkCheats(Display &display, const fs::path &directory)
+    {
+        auto session = std::make_unique<Game>(directory);
+        Game &game = *session;
+        game.startFloor = 4;
+        game.newGame();
+        if (game.level->number != 4 || game.level->blocksActor(static_cast<int>(game.camera.x), static_cast<int>(game.camera.y)))
+            throw std::runtime_error("Retail @4 start did not place the player on an open cell");
+        auto &actors = game.level->actors;
+        auto &s = actors.stats;
+        CheatInput keys;
+        const auto command = [&](SDL_Scancode digit) {
+            keys.handle(game, SDL_SCANCODE_LCTRL, true);
+            keys.handle(game, digit, true);
+            keys.handle(game, digit, false);
+            keys.handle(game, SDL_SCANCODE_LCTRL, false);
+        };
+        keys.handle(game, SDL_SCANCODE_R, true);
+        keys.handle(game, SDL_SCANCODE_G, true);
+        keys.handle(game, SDL_SCANCODE_K, true);
+        command(SDL_SCANCODE_4);
+        if (s.cheats.enabled || s.weapons.count() != 1) throw std::runtime_error("Incomplete chord unlocked cheats");
+        keys.handle(game, SDL_SCANCODE_O, true);
+        for (auto k : {SDL_SCANCODE_R, SDL_SCANCODE_G, SDL_SCANCODE_K, SDL_SCANCODE_O}) keys.handle(game, k, false);
+        const auto before = captureView(display, game);
+        command(SDL_SCANCODE_1);
+        const auto map = captureView(display, game);
+        const auto mapPixel = [&](int x, int y) { return map[(y + 1) * ScreenWidth + 318 - x]; };
+        if (!s.cheats.fullMap || map[218] != Colors::Black.toRGBA() ||
+            mapPixel(static_cast<int>(game.camera.x), static_cast<int>(game.camera.y)) != game.level->palette[14].toRGBA() ||
+            mapPixel(51, 21) != game.level->palette[0xE4].toRGBA())
+            throw std::runtime_error("Ctrl+1 did not draw the full map, player or access card");
+        command(SDL_SCANCODE_1);
+        if (captureView(display, game) != before) throw std::runtime_error("Ctrl+1 did not remove the overlay");
+        command(SDL_SCANCODE_1);
+        command(SDL_SCANCODE_2);
+        command(SDL_SCANCODE_3);
+        const auto ammo = s.ammo;
+        command(SDL_SCANCODE_4);
+        if (!s.cheats.unlimitedAmmo || !s.cheats.noDamage || !s.weapons.all() || s.vtecParts.any() || s.ammo != ammo)
+            throw std::runtime_error("Incorrect retail cheat grants");
+        const auto ready = [&]() {
+            for (int i = 0; i < 20 && actors.weapon.animation.currentStateIndex != EquippedWeapon::Ready; ++i)
+                game.updateLevel(ActorSystem::Tick);
+        };
+        for (size_t i = 0; i < Weapons.size(); ++i)
+        {
+            ready();
+            game.key(static_cast<SDL_Keycode>(SDLK_F1 + i));
+            ready();
+            const auto view = captureView(display, game);
+            game.fire();
+            if (static_cast<size_t>(actors.weapon.type) != i || actors.weapon.animation.currentStateIndex != EquippedWeapon::Firing ||
+                s.ammo != ammo || view == captureView(display, game))
+                throw std::runtime_error(std::string("Granted weapon did not fire with unlimited ammo: ") + Weapons[i].name);
+        }
+        command(SDL_SCANCODE_2);
+        ready();
+        game.fire();
+        if (s.ammo[PlayerStats::Charge] != 1000 - s.watts) throw std::runtime_error("PPC did not spend charge after Ctrl+2");
+        const auto exit = [&]() {
+            game.camera = {4.5, 42.8, std::numbers::pi / 2};
+            game.movePlayer(0, 0);
+            game.movePlayer(0.12, 0);
+        };
+        exit();
+        if (game.level->number != 4 || game.hud.notice.text != "ACCESS CARD REQUIRED")
+            throw std::runtime_error("Cheat check did not reach a locked stair");
+        const int score = s.score;
+        command(SDL_SCANCODE_5);
+        if (s.accessThrough != 4 || s.score != score) throw std::runtime_error("Ctrl+5 clearance or score mismatch");
+        const auto file = directory / "cheats";
+        saveGame(directory, file, "Retail cheats", game);
+        const auto saved = loadGame(file);
+        const auto &p = saved.level->actors.stats;
+        if (!p.cheats.enabled || !p.cheats.fullMap || !p.cheats.noDamage || p.cheats.unlimitedAmmo ||
+            !p.weapons.all() || p.accessThrough != 4 || p.ammo != s.ammo)
+            throw std::runtime_error("Cheat settings and inventory did not survive a save");
+        fs::remove(file);
+        game.movePlayer(0.12, 0); // Keep pushing the stair that was locked when Ctrl+5 was pressed.
+        if (game.level->number != 5 || game.level->actors.stats.accessThrough != 4 || !game.level->actors.stats.cheats.noDamage)
+            throw std::runtime_error("Ctrl+5 did not open exactly the current floor gate");
     }
 
     std::vector<uint32_t> checkOpening(Game &game, bool vulkan, const fs::path &saves)
@@ -1295,6 +1524,7 @@ namespace
         checkLevelInteractions(game, display);
         checkSavedGames(game, display, saves);
         checkFloorTwoEquipment(game, display, saves);
+        checkCheats(display, saves);
         return opening;
     }
 
@@ -1433,7 +1663,9 @@ int main(int argc, char **argv)
     try
     {
         fs::path path, saves;
-        bool check = false, modern = false;
+        std::optional<int> startFloor;
+        bool check = false, modern = false, unlockCheats = false;
+        constexpr char Usage[] = "Usage: rampage [--modern] [--cheats] [--check] [--saves-dir DIR] [@N] [full-CD directory]";
         for (int i = 1; i < argc; ++i)
         {
             const std::string_view arg(argv[i]);
@@ -1445,6 +1677,10 @@ int main(int argc, char **argv)
             {
                 modern = true;
             }
+            else if (arg == "--cheats")
+            {
+                unlockCheats = true;
+            }
             else if (arg == "--saves-dir")
             {
                 if (++i == argc || std::string_view(argv[i]).starts_with("--"))
@@ -1453,11 +1689,21 @@ int main(int argc, char **argv)
             }
             else if (arg == "--help")
             {
-                std::cout << "Usage: rampage [--modern] [--check] [--saves-dir DIR] [full-CD directory]\n"
+                std::cout << Usage << "\n"
                              "  --modern   Use Vulkan and capture the mouse for free look in the level.\n"
+                             "  --cheats   Unlock the Ctrl+1 through Ctrl+5 shortcuts in new and loaded games.\n"
                              "  --check    Verify the retail menu, gameplay, saves and audio, then exit.\n"
+                             "  @N         Start a new game on retail floor N (1 through 32).\n"
                              "  --saves-dir DIR   Store saved games in this directory.\n";
                 return 0;
+            }
+            else if (arg.starts_with("@"))
+            {
+                int n;
+                const char *end = arg.data() + arg.size();
+                const auto parsed = std::from_chars(arg.data() + 1, end, n);
+                if (parsed.ec != std::errc{} || parsed.ptr != end) throw std::runtime_error("@N needs a floor number");
+                startFloor = 1 + ((static_cast<unsigned>(n) - 1) & 31); // Retail 38ed.
             }
             else if (path.empty() && !arg.starts_with("-"))
             {
@@ -1465,7 +1711,7 @@ int main(int argc, char **argv)
             }
             else
             {
-                throw std::runtime_error("Usage: rampage [--modern] [--check] [--saves-dir DIR] [full-CD directory]");
+                throw std::runtime_error(Usage);
             }
         }
         if (path.empty())
@@ -1486,21 +1732,30 @@ int main(int argc, char **argv)
             if (!pref) throw std::runtime_error(std::string("Cannot locate the save directory: ") + SDL_GetError());
             saves = pref.get();
         }
-        auto game = std::make_unique<Game>(saves);
+        auto game = std::make_unique<Game>(saves, unlockCheats);
         if (check)
         {
             checkAudio();
             checkRenderers(*game, modern, saves);
             std::cout << "Save, resume, overwrite, delete and damaged-file recovery verified\n";
             std::cout << "Floor 2 Uzi, V-Tec schematic and saved equipment verified\n";
+            std::cout << "Retail cheat chords, full map, eight weapons, access and saved flags verified\n";
             const auto &l = *game->level;
             std::cout << l.name << " | " << l.info << " | " << l.width << "x" << l.height << " | spawn " << l.startX
                       << "," << l.startY << " | " << l.placements.size() << " flats | " << l.actors.instances.size() << " enemies"
                       << " | FLOR " << std::hex << layerHash(l.floors) << " MAP1 " << layerHash(l.walls) << " MENU "
                       << menuHash(game->menu) << "\n";
+            if (startFloor)
+            {
+                game->startFloor = startFloor;
+                game->newGame();
+                std::cout << std::dec << "@" << *startFloor << " | " << game->level->name << " | spawn "
+                          << game->camera.x << "," << game->camera.y << "\n";
+            }
         }
         else
         {
+            game->startFloor = startFloor;
             play(*game, modern);
         }
         SDL_Quit();

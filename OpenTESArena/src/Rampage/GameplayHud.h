@@ -44,26 +44,31 @@ namespace Rampage
         {
             std::optional<MapView> map;
             int target, health;
-            WeaponType weapon;
             bool operator==(const ScannerView &) const = default;
         };
         struct WeaponArt
         {
             WeaponAnimationDefinition definition;
-            std::vector<ScopedUiTextureRef> raise, muzzle;
+            std::vector<ScopedUiTextureRef> raise, muzzle, reload;
+            ScopedUiTextureRef name;
         };
+        Renderer &renderer;
         FontDefinition font;
         std::array<WeaponArt, Weapons.size()> weaponArt;
         Picture targetFrame;
         std::array<std::vector<Picture>, 2> portraits;
-        ScopedUiTextureRef readouts, vitals, scanner;
-        std::optional<std::array<int, 6>> lastReadouts;
+        ScopedUiTextureRef readouts, vitals, scanner, fullMap;
+        std::array<uint8_t, 256> flatColors{};
+        std::optional<std::array<int, 7>> lastReadouts;
+        PlayerStats::Ammo lastAmmo = PlayerStats::Bullets;
         bool lastAccess = false, lastAutomatic = false;
         PickupNotice lastNotice;
-        std::optional<Int2> lastVitals;
+        std::optional<std::array<int, 3>> lastVitals;
         std::optional<ScannerView> lastScanner;
         std::vector<RenderElement2D> elements;
 
         void drawMap(Span2D<uint32_t> pixels, const Level &level, const MapView &map) const;
+        void drawFullMap(const Level &level, const Camera &camera);
+        WeaponArt &getWeaponArt(WeaponType type, const Palette &palette);
     };
 } // namespace Rampage

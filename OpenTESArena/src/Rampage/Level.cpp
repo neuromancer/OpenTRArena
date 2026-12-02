@@ -483,7 +483,7 @@ Rampage::Pickup Rampage::Level::pickupAt(int cell) const
     if ((word >> 8) != 0x80) return Pickup::None;
     const auto it = std::find(itemFlats.begin(), itemFlats.end(), word & 0xFF);
     const auto item = static_cast<Pickup>(it - itemFlats.begin());
-    if (item == Pickup::Uzi || isVtecPart(item) || (item >= Pickup::Shells && item <= Pickup::HighExplosive) ||
+    if (isGun(item) || isVtecPart(item) || (item >= Pickup::Shells && item <= Pickup::HighExplosive) ||
         (item >= Pickup::MedPack && item <= Pickup::AccessCard)) return item;
     return Pickup::None;
 }

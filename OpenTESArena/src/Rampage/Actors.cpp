@@ -157,6 +157,7 @@ Rampage::EquippedWeapon::EquippedWeapon(WeaponType type) : type(type), next(type
     const auto &gun = info();
     for (const int count : {gun.raiseFrames, 1, gun.firingFrames, gun.raiseFrames})
         animation.addState(count * ActorSystem::Tick);
+    if (gun.reloadFrames > 0) animation.addState(gun.reloadFrames * ActorSystem::Tick);
     animation.setStateIndex(Raising);
     animation.setNextStateIndex(Ready);
 }
@@ -172,12 +173,15 @@ void Rampage::EquippedWeapon::update()
 {
     animation.update(ActorSystem::Tick);
     if (type != next && animation.currentStateIndex == Raising) *this = EquippedWeapon(next);
+    else if (animation.currentStateIndex == Reloading) animation.setNextStateIndex(Ready);
 }
 
 void Rampage::ActorSystem::selectWeapon(WeaponType type)
 {
-    if (weapon.animation.currentStateIndex == EquippedWeapon::Ready && type != weapon.type &&
-        stats.weapons.test(static_cast<size_t>(type))) weapon.lowerTo(type);
+    if (weapon.animation.currentStateIndex != EquippedWeapon::Ready || !stats.weapons.test(static_cast<size_t>(type))) return;
+    if (type != weapon.type) weapon.lowerTo(type);
+    else if (type == WeaponType::M30) stats.grenade = (stats.grenade + 1) % 3;
+    else if (type == WeaponType::Vtec) stats.watts = stats.watts % 200 + 50;
 }
 
 void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
@@ -264,6 +268,23 @@ int Rampage::PlayerStats::totalArmor() const
     return std::accumulate(armor.begin(), armor.end(), 0);
 }
 
+Rampage::PlayerStats::Ammo Rampage::PlayerStats::ammoType(WeaponType type) const
+{
+    switch (type)
+    {
+    case WeaponType::Spas: return Shells;
+    case WeaponType::M30: return static_cast<Ammo>(Scatter + grenade);
+    case WeaponType::Vtec: return Charge;
+    default: return Bullets;
+    }
+}
+
+bool Rampage::PlayerStats::automatic(WeaponType type) const
+{
+    const auto index = static_cast<size_t>(type);
+    return Weapons[index].automatic && !singleFire.test(index);
+}
+
 std::optional<Rampage::PickupNotice> Rampage::ActorSystem::takeItem(Pickup item, int floor)
 {
     // Retail 0d94 dispatches on the INF *ITEM number. Ammo rolls include both endpoints.
@@ -282,30 +303,30 @@ std::optional<Rampage::PickupNotice> Rampage::ActorSystem::takeItem(Pickup item,
         stats.score += 50 * (floor - 1);
         return PickupNotice{text, 1};
     };
-    switch (item)
+    if (isGun(item))
     {
-    case Pickup::Uzi:
-    {
-        constexpr auto index = static_cast<size_t>(WeaponType::Uzi);
+        const auto index = static_cast<size_t>(item);
         if (stats.weapons.test(index)) return std::nullopt;
         stats.weapons.set(index);
-        weapon.lowerTo(WeaponType::Uzi);
+        weapon.lowerTo(static_cast<WeaponType>(index));
         return PickupNotice{};
     }
+    switch (item)
+    {
     case Pickup::Shells:
-        stats.shells += 1 + random.next(5);
+        stats.ammo[PlayerStats::Shells] += 1 + random.next(5);
         return PickupNotice{"SPAS SHELLS AQUIRED"};
     case Pickup::Bullets:
-        stats.ammunition += 10 + random.next(21);
+        stats.ammo[PlayerStats::Bullets] += 10 + random.next(21);
         return PickupNotice{"AMMO AQUIRED"};
     case Pickup::Scatter:
-        stats.scatter += 1 + random.next(4);
+        stats.ammo[PlayerStats::Scatter] += 1 + random.next(4);
         return PickupNotice{"SCATTER GRENADES AQUIRED"};
     case Pickup::Concussion:
-        stats.concussion += 1 + random.next(2);
+        stats.ammo[PlayerStats::Concussion] += 1 + random.next(2);
         return PickupNotice{"CONCUSSION GRENADES AQUIRED"};
     case Pickup::HighExplosive:
-        stats.highExplosive += 1 + random.next(2);
+        stats.ammo[PlayerStats::HighExplosive] += 1 + random.next(2);
         return PickupNotice{"HIGH EXPLOSIVE GRENADES AQUIRED"};
     case Pickup::MedPack: return heal(25, "MED PACK AQUIRED");
     case Pickup::MedKit: return heal(10, "MED KIT AQUIRED");
@@ -319,7 +340,15 @@ std::optional<Rampage::PickupNotice> Rampage::ActorSystem::takeItem(Pickup item,
         return PickupNotice{"ACCESS CARD", 4};
     default:
         if (!isVtecPart(item)) return std::nullopt;
-        stats.vtecParts.set(static_cast<int>(item) - static_cast<int>(Pickup::FirstVtecPart));
+        const auto part = static_cast<int>(item) - static_cast<int>(Pickup::FirstVtecPart);
+        if (stats.vtecParts.test(part)) return PickupNotice{};
+        stats.vtecParts.set(part);
+        if (stats.vtecParts.all())
+        {
+            stats.weapons.set(static_cast<size_t>(WeaponType::Vtec));
+            if (weapon.type == WeaponType::Vtec) weapon = EquippedWeapon(WeaponType::Vtec);
+            else weapon.lowerTo(WeaponType::Vtec);
+        }
         return PickupNotice{};
     }
 }
@@ -333,6 +362,7 @@ bool Rampage::ActorSystem::occupiesCell(Int2 cell) const
 
 void Rampage::ActorSystem::hitPlayer(int power)
 {
+    if (stats.cheats.noDamage) return; // Retail 405b exits before choosing an armor location.
     // 405b first applies the hit location's protection and armor, then carries excess damage to health.
     constexpr int lastRoll[] = {1, 4, 7, 19, 21, 23, 25, 27, 29, 31};
     constexpr int protection[] = {30, 20, 20, 45, 15, 15, 15, 15, 20, 20};
@@ -519,12 +549,20 @@ void Rampage::ActorSystem::step(const Level &level, const Camera &camera, Encoun
         events.music = combatMusic;
     }
     ++ticks;
-    if (stats.health > 0 && weapon.type == WeaponType::Uzi)
+    stats.ammo[PlayerStats::Charge] = std::min(1000, stats.ammo[PlayerStats::Charge] + 11);
+    if (stats.health > 0)
     {
-        // 2ef0 calls the firing routine again on the second Uzi muzzle frame, even after release.
-        if (weapon.animation.currentStateIndex == EquippedWeapon::Firing && weapon.animation.currentSeconds >= Tick)
+        const int state = weapon.animation.currentStateIndex;
+        const double seconds = weapon.animation.currentSeconds;
+        // 2ef0 fires each remaining muzzle frame of an Uzi or HK-95 burst after release.
+        if (state == EquippedWeapon::Firing && seconds >= Tick && (weapon.type == WeaponType::Uzi || weapon.type == WeaponType::HK95))
             fireRound(level, camera, freeLook, events);
-        else if (triggerHeld) fire(level, camera, freeLook, events);
+        else if (triggerHeld && stats.automatic(weapon.type)) fire(level, camera, freeLook, events);
+        if (state == EquippedWeapon::Reloading)
+        {
+            if (weapon.type == WeaponType::Spas && seconds == 0) events.sounds.push_back(25);
+            if (weapon.type == WeaponType::M30 && seconds == Tick) events.sounds.push_back(26);
+        }
     }
     weapon.update();
 }
@@ -581,31 +619,44 @@ void Rampage::ActorSystem::fire(const Level &level, const Camera &camera, bool f
     if (weapon.animation.currentStateIndex != EquippedWeapon::Ready || stats.health == 0) return;
     if (!fireRound(level, camera, freeLook, events)) return;
     weapon.animation.setStateIndex(EquippedWeapon::Firing);
-    weapon.animation.setNextStateIndex(EquippedWeapon::Ready);
+    weapon.animation.setNextStateIndex(weapon.info().reloadFrames > 0 ? EquippedWeapon::Reloading : EquippedWeapon::Ready);
 }
 
 bool Rampage::ActorSystem::fireRound(const Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
 {
-    if (stats.ammunition == 0)
+    const bool ppc = weapon.type == WeaponType::Vtec;
+    int &ammo = stats.ammo[stats.ammoType(weapon.type)];
+    const int cost = ppc ? stats.watts : 1;
+    // Retail 4283 checks the supply before applying the unlimited-ammo flag.
+    if (ammo < cost)
     {
-        events.sounds.push_back(39);
+        if (!ppc) events.sounds.push_back(39);
         return false;
     }
-    --stats.ammunition;
+    if (!stats.cheats.unlimitedAmmo) ammo -= cost;
     const auto &gun = weapon.info();
-    events.sounds.push_back(gun.sound);
+    events.sounds.push_back(ppc && stats.watts <= 100 ? 40 : gun.sound);
     const int index = aimedActor(level, camera, freeLook);
     if (index >= 0)
     {
         Actor &target = instances[index];
         // Retail damage routine 2aa3. Zero HP is still alive.
         const int resistance = target.type == ActorType::Skimmer ? 20 : 15;
-        target.health -= gun.minDamage + random.next(gun.maxDamage - gun.minDamage + 1) - resistance;
+        int low = gun.minDamage, high = gun.maxDamage;
+        if (weapon.type == WeaponType::M30)
+        {
+            constexpr int minima[] = {50, 75, 100}, maxima[] = {100, 150, 200};
+            low = minima[stats.grenade];
+            high = maxima[stats.grenade];
+        }
+        const int damage = ppc ? stats.watts : low + random.next(high - low + 1);
+        target.health -= std::max(0, damage - resistance);
         target.waypoint.reset();
         if (target.health < 0)
         {
             destroy(target, false, events);
         }
     }
+    if (weapon.type == WeaponType::M30) events.sounds.push_back(9);
     return true;
 }
