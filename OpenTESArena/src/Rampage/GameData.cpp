@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -15,6 +16,7 @@
 #endif
 
 #include "../Utilities/Platform.h"
+#include "components/archives/bsaarchive.hpp"
 #include "components/vfs/manager.hpp"
 
 namespace
@@ -31,15 +33,19 @@ namespace
     };
 #endif
 
-    bool hasGameData(const fs::path &path)
+    std::optional<Rampage::GameData> detect(const fs::path &path)
     {
-        if (path.empty()) return false;
-        for (const char *name : {"GLOBAL.BSA", "GAME.MIF"})
-        {
-            const auto file = VFS::findDosFile(path / name);
-            if (file.empty() || !std::ifstream(file, std::ios::binary)) return false;
-        }
-        return true;
+        if (path.empty()) return std::nullopt;
+        const auto archiveFile = VFS::findDosFile(path / "GLOBAL.BSA");
+        if (archiveFile.empty()) return std::nullopt;
+        Archives::BsaArchive archive;
+        archive.load(archiveFile);
+        if (!archive.exists("LEVEL4.INF")) return std::nullopt;
+        // Both editions call their archive GLOBAL.BSA. Only retail contains the ground floor.
+        const bool demo = !archive.exists("LEVEL1.INF");
+        const auto map = VFS::findDosFile(path / (demo ? "DEMO.MIF" : "GAME.MIF"));
+        if (map.empty() || !std::ifstream(map, std::ios::binary)) return std::nullopt;
+        return Rampage::GameData{path, demo ? Rampage::Edition::Demo : Rampage::Edition::Retail};
     }
 
     std::vector<fs::path> mountedMedia()
@@ -97,27 +103,37 @@ namespace
     }
 }
 
-std::filesystem::path Rampage::findGameData(const fs::path &requested)
+Rampage::GameData Rampage::findGameData(const fs::path &requested)
 {
+    const std::string files = "GLOBAL.BSA and its matching GAME.MIF (retail) or DEMO.MIF (demo)";
     if (!requested.empty())
     {
-        if (hasGameData(requested)) return requested;
+        if (auto data = detect(requested)) return *data;
         const auto label = requested.u8string();
-        throw std::runtime_error("Expected readable GLOBAL.BSA and GAME.MIF in " + std::string(label.begin(), label.end()));
+        throw std::runtime_error("Expected " + files + " in " + std::string(label.begin(), label.end()));
     }
 
     const std::string base = Platform::getBasePath();
     const fs::path exeDir = std::u8string(base.begin(), base.end());
     std::error_code ec;
     const fs::path cwd = fs::current_path(ec);
-    for (const auto &path : {exeDir / "gamedata/full", exeDir, cwd / "gamedata/full", cwd,
-                             (exeDir / "../gamedata/full").lexically_normal()})
-        if (hasGameData(path)) return path;
+    if (auto data = detect(cwd)) return *data;
+    std::optional<GameData> demo;
+    const auto probe = [&](const fs::path &path) -> std::optional<GameData> {
+        auto data = detect(path);
+        if (data && data->edition == Edition::Retail) return data;
+        if (data && !demo) demo = data;
+        return std::nullopt;
+    };
+    for (const auto &path : {exeDir / "gamedata/full", exeDir, cwd / "gamedata/full",
+                             (exeDir / "../gamedata/full").lexically_normal(),
+                             exeDir / "gamedata/demo", cwd / "gamedata/demo", (exeDir / "../gamedata/demo").lexically_normal()})
+        if (auto data = probe(path)) return *data;
 #ifdef _WIN32
     const QuietMediaErrors quietMediaErrors;
 #endif
     for (const auto &path : mountedMedia())
-        if (hasGameData(path)) return path;
-    throw std::runtime_error("Could not find GLOBAL.BSA and GAME.MIF beside the executable, in the working directory, "
-                             "in gamedata/full, or on mounted media. Pass the directory containing both retail CD files to rampage.");
+        if (auto data = probe(path)) return *data;
+    if (demo) return *demo;
+    throw std::runtime_error("Could not find " + files + ". Pass the directory containing the game files to rampage.");
 }

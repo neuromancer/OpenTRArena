@@ -82,7 +82,8 @@ bool IMGFile::init(const char *filename)
 	}
 
 	Buffer<std::byte> src;
-	if (!VFS::Manager::get().read(filename, &src))
+	auto &vfs = VFS::Manager::get();
+	if ((*filename == '\0') || (!vfs.read(filename, &src) && !vfs.readCaseInsensitive(filename, &src)))
 	{
 		DebugLogError("Could not read \"" + std::string(filename) + "\".");
 		return false;

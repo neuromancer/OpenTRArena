@@ -290,11 +290,12 @@ void Rampage::ActorSystem::selectWeapon(WeaponType type)
     else if (type == WeaponType::Vtec) stats.watts = stats.watts % 200 + 50;
 }
 
-void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
+void Rampage::ActorSystem::spawn(ActorType type, int x, int y, Edition edition)
 {
-    if (instances.size() >= defeated.size())
+    const size_t limit = edition == Edition::Demo ? DemoSpawnLimit : RetailSpawnLimit;
+    if (instances.size() >= limit)
     {
-        return; // G.EXE 1722, 100 records of 28 bytes.
+        return;
     }
     const bool skimmer = type == ActorType::Skimmer;
     Actor &actor = instances.emplace_back();

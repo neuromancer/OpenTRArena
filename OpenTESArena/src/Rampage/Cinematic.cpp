@@ -61,7 +61,11 @@ namespace
         {"handwin.flc", {{0, "FIRELOUD.VOC"}}}
     };
 
-    constexpr std::span<const Clip> playlists[] = {logos, intro, briefing, assembly, defeat, ending};
+    constexpr Clip demoLogo[] = {{"BSPRSNTS.IMG", {}, 5}};
+    constexpr Clip demoDefeat[] = {{"pcdeath.flc"}};
+    constexpr Clip demoExit[] = {{"BOXFRONT.IMG", {}, 5}, {"COMING.IMG", {}, 5}};
+    constexpr std::span<const Clip> playlists[] = {logos, intro, briefing, assembly, defeat, ending,
+                                                   demoLogo, demoDefeat, demoExit};
     constexpr double BiosTick = Rampage::ActorSystem::Tick / 2.0;
 }
 
@@ -87,6 +91,7 @@ bool Rampage::Cinematic::next(Frame &output, AudioManager &audio)
         {
             if (tryLoadScreen(entry.name, output))
             {
+                if (sequence == DemoExit && clip == 1) audio.playMusic("LOGO.XFM", false);
                 frame = -1;
                 remaining = entry.hold * 18 * BiosTick;
                 ++revision;

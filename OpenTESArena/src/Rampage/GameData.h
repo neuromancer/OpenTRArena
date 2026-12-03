@@ -4,6 +4,14 @@
 
 namespace Rampage
 {
-    // An empty path searches the local installation and mounted game discs.
-    std::filesystem::path findGameData(const std::filesystem::path &requested);
+    enum class Edition { Retail, Demo };
+
+    struct GameData
+    {
+        std::filesystem::path directory;
+        Edition edition;
+    };
+
+    // An empty path searches the working directory, local installations and mounted game discs.
+    GameData findGameData(const std::filesystem::path &requested);
 }

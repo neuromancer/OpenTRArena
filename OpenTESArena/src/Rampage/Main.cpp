@@ -50,6 +50,7 @@ namespace
         Schematic,
         ComponentList,
         Cinematic,
+        DemoMessage,
         Victory,
         DefeatFlash,
         Level
@@ -140,13 +141,15 @@ namespace
 
     struct Game : GameSession
     {
+        const Edition edition;
         AudioManager audio;
         VolumeControl music{159, 179, DefaultMusicVolume}, sound{169, 190, DefaultSoundVolume};
         int volumeRevision = 0;
-        Frame menu = loadMenu("MAINMENU.MNU");
+        Palette menuColors;
+        Frame menu = loadMenu("MAINMENU.MNU", &menuColors);
         Frame setup = loadMenu("SETUP.MNU");
-        Frame slots = loadMenu("LOADSAVE.MNU");
-        Frame panel; // Retail schematic, cinematic frame, or final score screen.
+        Frame slots = edition == Edition::Retail ? loadMenu("LOADSAVE.MNU") : Frame{};
+        Frame panel; // Schematic, cinematic frame, or final score screen.
         FontDefinition menuFont;
         std::optional<Cinematic> cinematic;
         unsigned completedCinematicFrames = 0;
@@ -154,14 +157,30 @@ namespace
         const bool unlockCheatsAtLaunch;
         uint64_t levelGeneration = 0;
         Screen screen = Screen::MainMenu, returnFromSetup = Screen::MainMenu, returnFromSlots = Screen::MainMenu;
+        Screen returnFromDemoMessage = Screen::MainMenu;
+        double demoMessageSeconds = 0.0;
         bool running = true, freeLook = false;
         bool showCrosshair = false, showObjectiveHint = true;
         std::optional<int> startFloor;
         std::string message;
 
-        explicit Game(const fs::path &saves, bool unlockCheats = false) : saveMenu(saves), unlockCheatsAtLaunch(unlockCheats)
+        explicit Game(const fs::path &saves, bool unlockCheats = false, Edition edition = Edition::Retail)
+            : edition(edition), saveMenu(saves), unlockCheatsAtLaunch(unlockCheats)
         {
-            if (!menuFont.init("FONT.DAT")) throw std::runtime_error("Cannot load the retail menu font");
+            if (!menuFont.init("FONT.DAT")) throw std::runtime_error("Cannot load the menu font FONT.DAT");
+        }
+
+        std::bitset<Weapons.size()> allWeapons() const
+        {
+            return std::bitset<Weapons.size()>(edition == Edition::Demo ? 0x13 : 0xFF); // Demo F1, F2 and F5.
+        }
+
+        void showDemoMessage(std::string_view text, int color, double seconds)
+        {
+            drawMenuMessage(panel, menuColors, menuFont, text, color);
+            returnFromDemoMessage = screen;
+            screen = Screen::DemoMessage;
+            demoMessageSeconds = seconds;
         }
 
         void startLevelMusic()
@@ -195,6 +214,19 @@ namespace
             cinematic.reset();
             switch (sequence)
             {
+            case Cinematic::DemoLogo:
+                showMainMenu();
+                panel.fill(Colors::Black.toRGBA());
+                showDemoMessage("\nTHE TERMINATOR: RAMPAGE DEMO VERSION 1.00\n\t\x04" "COPYRIGHT (C) 1993 BETHESDA SOFTWORKS\n"
+                               "ALL RIGHTS RESERVED\n\nTHE TERMINATOR (TM) 1984 CINEMA '84.\nA GREENBERG BROTHERS PARTNERSHIP.\n"
+                               "ALL RIGHTS RESERVED.\nLICENSED BY HEMDALE FILE CORPORATION.\nTHE TERMINATOR TM DESIGNATES\n"
+                               "A TRADEMARK OF CINEMA '84.\nA GREENBERG BROTHERS PARTNERSHIP.\n\n", 14, 10.0);
+                break;
+            case Cinematic::DemoDefeat: playCinematic(Cinematic::DemoExit); break;
+            case Cinematic::DemoExit:
+                screen = Screen::MainMenu;
+                running = false;
+                break;
             case Cinematic::Logos:
                 playCinematic(Cinematic::Intro);
                 break;
@@ -229,19 +261,27 @@ namespace
 
         void skipCinematic()
         {
-            // The victory script continues with the next clip. The other scripts return on input.
-            if (cinematic->sequence == Cinematic::Ending) nextClip();
+            // Each press advances one clip during the victory ending or the demo exit cards.
+            if (cinematic->sequence == Cinematic::Ending || cinematic->sequence == Cinematic::DemoExit) nextClip();
             else finishCinematic();
         }
 
         void playCinematic(Cinematic::Sequence sequence)
         {
+            if (edition == Edition::Demo)
+            {
+                if (sequence == Cinematic::Logos) sequence = Cinematic::DemoLogo;
+                if (sequence == Cinematic::Defeat) sequence = Cinematic::DemoDefeat;
+            }
             cinematic.emplace(sequence);
             screen = Screen::Cinematic;
             if (sequence != Cinematic::Briefing) audio.stopSounds();
             switch (sequence)
             {
+            case Cinematic::DemoLogo:
             case Cinematic::Logos: audio.playMusic("LOGO.XFM", false); break;
+            case Cinematic::DemoExit: break;
+            case Cinematic::DemoDefeat:
             case Cinematic::Intro:
             case Cinematic::Defeat: audio.playMusic("INTRO.XFM", true); break;
             case Cinematic::Briefing: break; // The menu click and music continue under the briefing.
@@ -265,7 +305,7 @@ namespace
 
         void scanFloor()
         {
-            if (level->actors.stats.vtecParts.all()) return;
+            if (edition == Edition::Demo || level->actors.stats.vtecParts.all()) return;
             const auto first = level->itemFlats.begin() + static_cast<int>(Pickup::FirstVtecPart);
             const bool found = std::any_of(first, first + VtecPartCount, [](int flat) { return flat >= 0; });
             hud.showNotice({found ? "NEUROSCAN: INDICATES AT LEAST ONE VTEC PART" : "NEUROSCAN: NO VTEC PARTS DETECTED", 5}, 20);
@@ -273,6 +313,12 @@ namespace
 
         void openSlots(SaveMenu::Mode mode)
         {
+            if (edition == Edition::Demo)
+            {
+                panel = menuArt();
+                showDemoMessage("LOADING AND SAVING HAVE BEEN DISABLED FOR THE DEMO", 4, screen == Screen::MainMenu ? 10.0 : 3.0);
+                return;
+            }
             if (mode == SaveMenu::Mode::Save && returnFromSetup != Screen::Level)
             {
                 message = "Start a game before saving";
@@ -299,9 +345,16 @@ namespace
         {
             PlayerStats initial;
             if (level) initial.cheats = level->actors.stats.cheats;
-            if (initial.cheats.noDamage) initial.weapons.set(); // Retail new-game routine 4025.
+            if (initial.cheats.noDamage) initial.weapons = allWeapons(); // Retail new-game routine 4025.
+            if (edition == Edition::Demo)
+            {
+                // RAMDEMO's player template at DS:2734 and new-game grants at 3c69.
+                initial.weapons = allWeapons();
+                initial.ammo = {300, 150, 0, 0, 0, 1000};
+                initial.vtecParts = VtecParts(0x0810);
+            }
             if (startFloor) initial.accessThrough = *startFloor - 1;
-            level = loadLevel(startFloor, initial);
+            level = loadLevel(edition, startFloor, initial);
             defeatedOnFloor.clear();
             destroyedOnFloor.clear();
             touchingStair = false;
@@ -350,13 +403,21 @@ namespace
             message.clear();
         }
 
+        void quitToDos()
+        {
+            if (edition == Edition::Demo) playCinematic(Cinematic::DemoExit);
+            else running = false;
+        }
+
         void activate(MainAction action)
         {
+            if (edition == Edition::Demo && action >= Easy) return;
             audio.playSoundOneShot("CLICK.VOC");
             switch (action)
             {
             case NewGame:
-                playCinematic(Cinematic::Briefing);
+                if (edition == Edition::Demo) newGame();
+                else playCinematic(Cinematic::Briefing);
                 break;
             case Load:
                 openSlots(SaveMenu::Mode::Load);
@@ -366,7 +427,7 @@ namespace
                 screen = Screen::Setup;
                 break;
             case Exit:
-                running = false;
+                quitToDos();
                 break;
             case Easy:
             case Normal:
@@ -448,7 +509,7 @@ namespace
                 if (destination < 1) return;
                 try
                 {
-                    Level next = loadLevel(destination, level->actors.stats, defeatedOnFloor[destination]);
+                    Level next = loadLevel(edition, destination, level->actors.stats, defeatedOnFloor[destination]);
                     if (const auto it = destroyedOnFloor.find(destination); it != destroyedOnFloor.end())
                         for (const int key : it->second)
                             if (!next.destroyScenery(key)) throw std::runtime_error("Invalid destroyed scenery on destination floor");
@@ -533,7 +594,7 @@ namespace
                 }
                 else if (Rect(236, 180, 78, 16).contains(point))
                 {
-                    running = false;
+                    quitToDos();
                 }
                 else if (Rect(2, 3, 72, 20).contains(point))
                 {
@@ -560,6 +621,7 @@ namespace
             {
                 finishSlotAction(saveMenu.click(point, *this));
             }
+            else if (screen == Screen::DemoMessage) screen = returnFromDemoMessage;
             else if (screen == Screen::Cinematic) skipCinematic();
             else if (screen == Screen::Victory) showMainMenu();
             else if (screen == Screen::ComponentList) showSchematic(false);
@@ -592,6 +654,7 @@ namespace
             {
                 finishSlotAction(saveMenu.key(k, *this));
             }
+            else if (screen == Screen::DemoMessage) screen = returnFromDemoMessage;
             else if (screen == Screen::Cinematic) skipCinematic();
             else if (screen == Screen::Victory) showMainMenu();
             else if (screen == Screen::ComponentList) showSchematic(false);
@@ -672,6 +735,7 @@ namespace
             case Screen::Schematic:
             case Screen::ComponentList:
             case Screen::Cinematic:
+            case Screen::DemoMessage:
             case Screen::Victory:
                 return panel;
             case Screen::DefeatFlash:
@@ -843,7 +907,7 @@ namespace
                 auto pixels = texture.getTexels32();
                 const Frame &art = game.menuArt();
                 std::copy(art.begin(), art.end(), pixels.begin());
-                if (game.screen == Screen::MainMenu)
+                if (game.screen == Screen::MainMenu && game.edition == Edition::Retail)
                 {
                     const Rect &r = MainButtons[Easy + game.difficulty].bounds;
                     const uint32_t color = Color(89, 107, 161).toRGBA();
@@ -988,7 +1052,7 @@ namespace
                 if (held[SDL_SCANCODE_1]) cheats.fullMap = !cheats.fullMap;
                 else if (held[SDL_SCANCODE_2]) cheats.unlimitedAmmo = !cheats.unlimitedAmmo;
                 else if (held[SDL_SCANCODE_3]) cheats.noDamage = !cheats.noDamage;
-                else if (held[SDL_SCANCODE_4]) stats.weapons.set();
+                else if (held[SDL_SCANCODE_4]) stats.weapons = game.allWeapons();
                 else if (held[SDL_SCANCODE_5])
                 {
                     stats.accessThrough = std::max(stats.accessThrough, game.level->number);
@@ -1175,6 +1239,11 @@ namespace
             last = now;
             if (focused && game.screen == Screen::Cinematic && !game.cinematic->update(std::min(elapsed, 0.25), game.panel, game.audio))
                 game.nextClip();
+            else if (focused && game.screen == Screen::DemoMessage)
+            {
+                game.demoMessageSeconds -= elapsed;
+                if (game.demoMessageSeconds <= 0.0) game.screen = game.returnFromDemoMessage;
+            }
             else if (focused && game.screen == Screen::DefeatFlash) game.updateLevel(elapsed);
             else if (game.screen == Screen::Level && focused && !input.waiting)
             {
@@ -2132,10 +2201,59 @@ namespace
         game.newGame();
     }
 
+    std::vector<uint32_t> checkDemoOpening(Game &game, Display &display)
+    {
+        game.running = true;
+        game.playCinematic(Cinematic::Logos);
+        checkClips(game, display, {"BSPRSNTS.IMG"});
+        if (game.screen != Screen::DemoMessage) throw std::runtime_error("Missing demo title card");
+        game.key(SDLK_SPACE);
+        if (!std::ranges::equal(captureView(display, game), game.menu))
+            throw std::runtime_error("Demo menu differs from its original artwork");
+        game.key(SDLK_l);
+        if (game.screen != Screen::DemoMessage) throw std::runtime_error("Demo opened the retail save slots");
+        display.draw(game);
+        game.key(SDLK_RETURN);
+        game.key(SDLK_n);
+        if (game.screen != Screen::Level || !game.level) throw std::runtime_error("Demo did not enter its level");
+        auto &level = *game.level;
+        auto &actors = level.actors;
+        if (level.number != 4 || game.camera.x != 83.5 || game.camera.y != 12.5 ||
+            actors.instances.size() != 157 || actors.stats.weapons.to_ulong() != 0x13 ||
+            actors.stats.vtecParts.to_ulong() != 0x810 || actors.stats.ammo[PlayerStats::Bullets] != 300 ||
+            actors.stats.ammo[PlayerStats::Shells] != 150)
+            throw std::runtime_error("Incorrect demo starting position, enemies or equipment");
+        const auto opening = captureView(display, game);
+        for (const SDL_Keycode key : {SDLK_F2, SDLK_F5})
+        {
+            for (int i = 0; i < 16; ++i) actors.weapon.update();
+            game.key(key);
+            for (int i = 0; i < 16; ++i) actors.weapon.update();
+            if (static_cast<int>(actors.weapon.type) != key - SDLK_F1) throw std::runtime_error("Demo weapon switch failed");
+            const auto ammo = actors.stats.ammoType(actors.weapon.type);
+            const int before = actors.stats.ammo[ammo];
+            game.fire();
+            if (actors.stats.ammo[ammo] != before - 1) throw std::runtime_error("Demo weapon did not fire");
+            display.draw(game);
+        }
+        game.camera = {55.5, 59.5, 0.0};
+        game.movePlayer(0, 0);
+        if (game.screen != Screen::Schematic || !actors.stats.vtecParts.test(3))
+            throw std::runtime_error("Demo V-Tec pickup did not open the schematic");
+        display.draw(game);
+        game.key(SDLK_ESCAPE);
+        actors.stats.health = 0;
+        game.updateLevel(0.0);
+        checkClips(game, display, {"pcdeath.flc", "BOXFRONT.IMG", "COMING.IMG"});
+        if (game.running) throw std::runtime_error("Demo exit sequence did not finish");
+        return opening;
+    }
+
     std::vector<uint32_t> checkOpening(Game &game, bool vulkan, const fs::path &saves)
     {
         Display display(vulkan, true);
         game.freeLook = display.modernInterface;
+        if (game.edition == Edition::Demo) return checkDemoOpening(game, display);
         game.playCinematic(Cinematic::Logos);
         const int intro = checkClips(game, display, {"logo1.flc", "logo2.flc", "pan_down.flc", "away.flc", "bomb.flc",
             "skynet.flc", "rentry.flc", "timedis.flc", "INTXT01.IMG", "INTXT02.IMG", "desert.flc", "hand.flc",
@@ -2271,16 +2389,16 @@ namespace
                 throw std::runtime_error("Vulkan opening differs from the software renderer (" +
                                          std::to_string(percent) + "% match)");
             }
-            std::cout << "Vulkan menu, opening, doors, stairs, pickups, saves and mouselook verified (" << percent
+            std::cout << "Vulkan and software opening verified (" << percent
                       << "% reference pixels match)\n";
         }
     }
 
-    void checkEncounterMusic()
+    void checkEncounterMusic(int floor)
     {
         auto &device = MidiDevice::get();
-        auto score = device.open(explorationMusic(1));
-        auto walk = device.open(explorationMusic(1));
+        auto score = device.open(explorationMusic(floor));
+        auto walk = device.open(explorationMusic(floor));
         auto combat = device.open("COMBAT_1.XFM");
         if (!score || !walk || !combat) throw std::runtime_error("Missing encounter music");
         for (auto *song : {score.get(), walk.get(), combat.get()}) song->setLoop(true);
@@ -2294,7 +2412,8 @@ namespace
         };
         Tick playing{}, paused{};
         int tick = 0;
-        for (; tick < 260; ++tick)
+        const int nextBar = floor == 4 ? 282 : 254; // WALK_4 and WALK_1 have different tempos.
+        for (; tick < nextBar + 6; ++tick)
         {
             if (tick == 90) setCombatMusic(score.get(), 1);
             if (tick == 91) setCombatMusic(score.get(), 0);
@@ -2302,8 +2421,7 @@ namespace
             playing = readTick(*score);
             if (playing != paused) break;
         }
-        // A one-tick sighting latches combat at the next WALK_1 bar (14 + 240 ticks).
-        if (std::abs(tick - 254) > 2 || playing != readTick(*combat))
+        if (std::abs(tick - nextBar) > 2 || playing != readTick(*combat))
             throw std::runtime_error("Combat did not start on the walking bar line");
 
         for (tick = 1; tick < 6980; ++tick)
@@ -2321,12 +2439,12 @@ namespace
                 throw std::runtime_error("Exploration music lost its position during combat");
     }
 
-    void checkAudio()
+    void checkAudio(int floor)
     {
         auto &vfs = VFS::Manager::get();
         const auto cues = vfs.listFilesWithExtension("xfm");
         const auto effects = vfs.listFilesWithExtension("voc");
-        if (!vfs.exists("INTRO.XFM") || !vfs.exists(explorationMusic(1).c_str()) || !vfs.exists("CLICK.VOC"))
+        if (!vfs.exists("INTRO.XFM") || !vfs.exists(explorationMusic(floor).c_str()) || !vfs.exists("CLICK.VOC"))
         {
             throw std::runtime_error("Missing retail menu or opening-level audio");
         }
@@ -2358,7 +2476,7 @@ namespace
                 throw std::runtime_error("Could not render audible music from " + name);
             }
         }
-        checkEncounterMusic();
+        checkEncounterMusic(floor);
         for (const std::string &name : effects)
         {
             VOCFile effect;
@@ -2418,7 +2536,7 @@ int main(int argc, char **argv)
         std::optional<int> startFloor;
         bool check = false, modern = false, unlockCheats = false;
         auto windowMode = RenderWindowMode::Window;
-        constexpr char Usage[] = "Usage: rampage [--modern] [--fullscreen] [--cheats] [--check] [--saves-dir DIR] [@N] [full-CD directory]";
+        constexpr char Usage[] = "Usage: rampage [--modern] [--fullscreen] [--cheats] [--check] [--saves-dir DIR] [@N] [game data directory]";
         for (int i = 1; i < argc; ++i)
         {
             const std::string_view arg(argv[i]);
@@ -2450,10 +2568,10 @@ int main(int argc, char **argv)
                              "  --modern   Use Vulkan with mouselook and show the objective arrow.\n"
                              "  --fullscreen   Start in borderless fullscreen at the desktop resolution.\n"
                              "  --cheats   Unlock the Ctrl+1 through Ctrl+5 shortcuts in new and loaded games.\n"
-                             "  --check    Verify the retail menu, gameplay, saves and audio, then exit.\n"
-                             "  @N         Start a new game on retail floor N (1 through 32).\n"
+                             "  --check    Verify the selected edition's game data and gameplay, then exit.\n"
+                             "  @N         Start on floor N (retail 1 through 32, demo 4).\n"
                              "  --saves-dir DIR   Store saved games in this directory.\n"
-                             "  Omit the full-CD directory to search beside the executable, the working directory, and mounted media.\n";
+                             "  Omit the data directory to detect the edition in the working directory, beside the executable, or on mounted media.\n";
                 return 0;
             }
             else if (arg.starts_with("@"))
@@ -2462,7 +2580,7 @@ int main(int argc, char **argv)
                 const char *end = arg.data() + arg.size();
                 const auto parsed = std::from_chars(arg.data() + 1, end, n);
                 if (parsed.ec != std::errc{} || parsed.ptr != end) throw std::runtime_error("@N needs a floor number");
-                startFloor = 1 + ((static_cast<unsigned>(n) - 1) & 31); // Retail 38ed.
+                startFloor = n;
             }
             else if (path.empty() && !arg.starts_with("-"))
             {
@@ -2473,24 +2591,39 @@ int main(int argc, char **argv)
                 throw std::runtime_error(Usage);
             }
         }
-        VFS::Manager::get().initialize(findGameData(path));
+        const auto data = findGameData(path);
+        VFS::Manager::get().initialize(data.directory);
+        if (data.edition == Edition::Demo && startFloor)
+        {
+            if (*startFloor != 4) throw std::runtime_error("The demo only contains floor 4");
+            startFloor.reset(); // Use the demo's authored spawn.
+        }
+        else if (startFloor)
+        {
+            startFloor = 1 + ((static_cast<unsigned>(*startFloor) - 1) & 31); // Retail 38ed.
+        }
         std::optional<SaveCheckDirectory> scratch;
         if (check) saves = scratch.emplace().path;
-        else if (saves.empty())
+        else if (saves.empty() && data.edition == Edition::Retail)
         {
             std::unique_ptr<char, decltype(&SDL_free)> pref(SDL_GetPrefPath("OpenTRArena", "saves"), SDL_free);
             if (!pref) throw std::runtime_error(std::string("Cannot locate the save directory: ") + SDL_GetError());
             saves = pref.get();
         }
-        auto game = std::make_unique<Game>(saves, unlockCheats);
+        auto game = std::make_unique<Game>(saves, unlockCheats, data.edition);
         if (check)
         {
-            checkAudio();
+            checkAudio(data.edition == Edition::Demo ? 4 : 1);
             checkRenderers(*game, modern, saves);
-            std::cout << "Save, resume, overwrite, delete and damaged-file recovery verified\n";
-            std::cout << "Floor 2 Uzi, V-Tec schematic and saved equipment verified\n";
-            std::cout << "Ctrl and left mouse verified for all eight weapons and firing modes\n";
-            std::cout << "Retail cheat chords, full map, eight weapons, access and saved flags verified\n";
+            if (data.edition == Edition::Demo)
+                std::cout << "Demo menu, equipment, V-Tec pickup and exit verified\n";
+            else
+            {
+                std::cout << "Save, resume, overwrite, delete and damaged-file recovery verified\n";
+                std::cout << "Floor 2 Uzi, V-Tec schematic and saved equipment verified\n";
+                std::cout << "Ctrl and left mouse verified for all eight weapons and firing modes\n";
+                std::cout << "Retail cheat chords, full map, eight weapons, access and saved flags verified\n";
+            }
             const auto &l = *game->level;
             std::cout << l.name << " | " << l.info << " | " << l.width << "x" << l.height << " | spawn " << l.startX
                       << "," << l.startY << " | " << l.placements.size() << " flats | " << l.actors.instances.size() << " enemies"

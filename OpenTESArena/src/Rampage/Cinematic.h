@@ -15,7 +15,7 @@ namespace Rampage
         void present(Frame &output, AudioManager &audio);
 
       public:
-        enum Sequence { Logos, Intro, Briefing, Assembly, Defeat, Ending };
+        enum Sequence { Logos, Intro, Briefing, Assembly, Defeat, Ending, DemoLogo, DemoDefeat, DemoExit };
         const Sequence sequence;
         unsigned revision = 0;
 

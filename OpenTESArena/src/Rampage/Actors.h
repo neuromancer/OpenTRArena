@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "GameData.h"
 #include "../Entities/EntityAnimationInstance.h"
 #include "../Math/Random.h"
 #include "../Math/Vector2.h"
@@ -170,7 +171,8 @@ namespace Rampage
         static constexpr int Units = 128;
         std::vector<ActorDefinition> definitions = std::vector<ActorDefinition>(Enemies.size());
         std::vector<Actor> instances;
-        using Defeated = std::bitset<100>; // Retail saves one bit per spawn on each floor.
+        static constexpr size_t RetailSpawnLimit = 100, DemoSpawnLimit = 160;
+        using Defeated = std::bitset<DemoSpawnLimit>;
         Defeated defeated;
         PlayerStats stats;
         uint64_t ticks = 0;
@@ -180,7 +182,7 @@ namespace Rampage
         int difficulty = 1, victoryTicks = -1;
         ArenaRandom random{static_cast<uint32_t>(Random().next()) | 1u}; // Retail seeds from the clock, always odd.
 
-        void spawn(ActorType type, int x, int y);
+        void spawn(ActorType type, int x, int y, Edition edition = Edition::Retail);
         ActorView view(const Actor &actor, Int2 player) const;
         std::optional<PickupNotice> takeItem(Pickup item, int floor);
         int dropAt(int cell) const;

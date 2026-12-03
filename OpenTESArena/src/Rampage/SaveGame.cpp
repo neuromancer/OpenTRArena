@@ -173,8 +173,10 @@ namespace
         for (int floor = 1; floor <= level.floorCount; ++floor)
         {
             const auto it = game.defeatedOnFloor.find(floor);
-            if (floor == level.number) out.fields(actors.defeated);
-            else out.fields(it == game.defeatedOnFloor.end() ? ActorSystem::Defeated{} : it->second);
+            const auto bits = floor == level.number ? actors.defeated :
+                (it == game.defeatedOnFloor.end() ? ActorSystem::Defeated{} : it->second);
+            // Retail save slots store one bit for each of the 100 retail spawns.
+            out.fields(bits.to_string().substr(bits.size() - ActorSystem::RetailSpawnLimit));
         }
 
         // Cards may already be absent on floor entry. Save the pickups still present on this visit.
@@ -283,7 +285,7 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
     Input in(file);
     const auto slot = in.header(file);
     GameSession game;
-    Level &level = game.level.emplace(loadLevel(slot.floor));
+    Level &level = game.level.emplace(loadLevel(Edition::Retail, slot.floor));
     auto &actors = level.actors;
     std::string info;
     int width, height, floorCount, count, doors;

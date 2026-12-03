@@ -28,6 +28,16 @@ namespace
             throw std::runtime_error("Invalid menu overlay " + name);
         drawIndexed(pixels, colors, img.getXOffset(), img.getYOffset(), img.getWidth(), img.getHeight(), img.getPixels());
     }
+
+    void drawDialogFrame(Span2D<uint32_t> pixels, const Palette &colors, int x, int y, int cols, int rows)
+    {
+        CIFFile tiles;
+        if (!tiles.init("PART8X8.CIF")) throw std::runtime_error("Cannot load the dialog frame");
+        const auto slice = [](int pos, int count) { return pos == 0 ? 0 : (pos == count - 1 ? 2 : 1); };
+        for (int row = 0; row < rows; ++row)
+            for (int col = 0; col < cols; ++col)
+                drawIndexed(pixels, colors, x + col * 8, y + row * 8, 8, 8, tiles.getPixels(3 * slice(row, rows) + slice(col, cols)));
+    }
 }
 
 bool Rampage::tryLoadScreen(const char *name, Frame &frame, Palette *colors)
@@ -48,6 +58,18 @@ Rampage::Frame Rampage::loadMenu(const char *name, Palette *colors)
     Frame frame;
     if (!tryLoadScreen(name, frame, colors)) throw std::runtime_error(std::string("Invalid retail menu ") + name);
     return frame;
+}
+
+void Rampage::drawMenuMessage(Frame &frame, const Palette &colors, const FontDefinition &font, std::string_view text, int color)
+{
+    const auto size = TextRenderUtils::makeTextureGenInfo(text, font, std::nullopt, 1);
+    const int cols = std::min((size.width + 15) / 8, ScreenWidth / 8);
+    const int rows = std::min((size.height + 15) / 8, ScreenHeight / 8);
+    const int x = (ScreenWidth - cols * 8) / 2, y = (ScreenHeight - rows * 8) / 2;
+    Span2D<uint32_t> pixels(frame.data(), ScreenWidth, ScreenHeight);
+    drawDialogFrame(pixels, colors, x, y, cols, rows);
+    TextRenderUtils::drawText(text, font, colors[color], &colors, TextAlignment::MiddleCenter, 1,
+                              pixels.slice(x, y, cols * 8, rows * 8));
 }
 
 Rampage::Frame Rampage::makeVictoryMenu(const Level &level, const FontDefinition &font)
@@ -97,13 +119,8 @@ Rampage::Frame Rampage::makeVtecMenu(const VtecParts &parts, bool showList, cons
             "SMARTLINK INTERFACE", "PROTONIUM CRYSTALS", "CARBON LASER PACK", "PARTICLE PHASED INDUCER",
             "LIQUID NITROGEN PUMP", "LIQUID NITROGEN", "POWER COUPLINGS", "PLASMAGEN", "MAGNETIC SHIELDING ARRAY"
         };
-        CIFFile tiles;
-        if (!tiles.init("PART8X8.CIF")) throw std::runtime_error("Cannot load the retail component list frame");
         // Retail 515e opens this 168x136 dialog at (30,20), using the 3x3 tiles installed at 3a1f.
-        const auto slice = [](int pos, int last) { return pos == 0 ? 0 : (pos == last ? 2 : 1); };
-        for (int row = 0; row < 17; ++row)
-            for (int col = 0; col < 21; ++col)
-                drawIndexed(pixels, colors, 30 + col * 8, 20 + row * 8, 8, 8, tiles.getPixels(3 * slice(row, 16) + slice(col, 20)));
+        drawDialogFrame(pixels, colors, 30, 20, 21, 17);
         TextRenderUtils::drawTextLine("V-TEC COMPONENTS", font, 66, 24, colors[14], nullptr, nullptr, pixels);
         std::string list;
         for (size_t i = 0; i < names.size(); ++i)

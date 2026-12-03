@@ -88,15 +88,18 @@ namespace
 
     void readMap(Rampage::Level &level, std::optional<int> requested)
     {
-        const auto file = readFile("GAME.MIF");
+        const auto file = readFile(level.edition == Rampage::Edition::Demo ? "DEMO.MIF" : "GAME.MIF");
         Data bytes(reinterpret_cast<const uint8_t *>(file.begin()), file.getCount());
         const Chunk header = takeChunk(bytes);
         if (header.tag != "MHDR" || header.payload.size() < 25)
         {
-            throw std::runtime_error("Missing or short GAME.MIF header");
+            throw std::runtime_error("Missing or short MIF header");
         }
         const uint8_t *h = header.payload.data();
-        level.number = requested.value_or(h[18] + 1);
+        const int startFloor = h[18] + 1;
+        level.number = requested.value_or(startFloor);
+        if (level.edition == Rampage::Edition::Demo && level.number != startFloor)
+            throw std::runtime_error("The demo only contains floor " + std::to_string(startFloor));
         level.floorCount = h[19];
         level.width = Bytes::getLE16(h + 21);
         level.height = Bytes::getLE16(h + 23);
@@ -106,7 +109,7 @@ namespace
             level.number < 1 || level.number > level.floorCount ||
             !level.contains(static_cast<int>(level.startX), static_cast<int>(level.startY)))
         {
-            throw std::runtime_error("Invalid level or spawn in GAME.MIF");
+            throw std::runtime_error("Invalid level or spawn in MIF");
         }
 
         // G.EXE reads six-byte LEVL headers and seeks over each preceding payload.
@@ -115,7 +118,7 @@ namespace
             Chunk record = takeChunk(bytes);
             if (record.tag != "LEVL")
             {
-                throw std::runtime_error("Expected a LEVL record in GAME.MIF");
+                throw std::runtime_error("Expected a LEVL record in MIF");
             }
             if (number != level.number)
             {
@@ -448,7 +451,7 @@ namespace
                         level.lights.push_back({{x * 128 + 64, y * 128 + 64}, def.sound * 160});
                 }
                 if (const auto enemy = level.enemySpawnAt(cell))
-                    level.actors.spawn(*enemy, x, y);
+                    level.actors.spawn(*enemy, x, y, level.edition);
                 else
                     place(x, y, level.walls[cell] & 0xFF, 0.0, false);
             }
@@ -621,7 +624,7 @@ Rampage::RaisedPlatform Rampage::Level::platform(uint16_t word) const
 
 int Rampage::Level::stairDirection(int x, int y) const
 {
-    if (!contains(x, y) || wallType(x, y) != ArenaVoxelType::Wall) return 0;
+    if (edition == Edition::Demo || !contains(x, y) || wallType(x, y) != ArenaVoxelType::Wall) return 0;
     const int tile = wallTexture(x, y);
     if (tile == stairsDown) return 1;
     if (tile == stairsUp) return -1;
@@ -630,7 +633,7 @@ int Rampage::Level::stairDirection(int x, int y) const
 
 bool Rampage::Level::requiresAccessCard() const
 {
-    return number >= 4 && number <= 23; // Retail floor flags at DS:02c1.
+    return edition == Edition::Retail && number >= 4 && number <= 23; // Retail floor flags at DS:02c1.
 }
 
 Rampage::Pickup Rampage::Level::pickupAt(int cell) const
@@ -770,10 +773,11 @@ void Rampage::Level::addImpact(int flat, Int2 position, double elevation, bool m
         impacts.push_back({flat, 0, position, elevation, mirror});
 }
 
-Rampage::Level Rampage::loadLevel(std::optional<int> number, const PlayerStats &stats,
+Rampage::Level Rampage::loadLevel(Edition edition, std::optional<int> number, const PlayerStats &stats,
                                   const ActorSystem::Defeated &defeated)
 {
     Level level;
+    level.edition = edition;
     level.actors.stats = stats;
     level.actors.defeated = defeated;
     readMap(level, number);

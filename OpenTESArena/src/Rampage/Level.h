@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Actors.h"
+#include "GameData.h"
 #include "../Assets/ArenaTypes.h"
 #include "../Utilities/Palette.h"
 #include "../Voxels/VoxelDoorAnimationInstance.h"
@@ -75,6 +76,7 @@ namespace Rampage
 
     struct Level
     {
+        Edition edition = Edition::Retail;
         std::string name, info;
         int number = 0, floorCount = 0, width = 0, height = 0, ceiling = -1;
         int stairsUp = -1, stairsDown = -1;
@@ -122,6 +124,6 @@ namespace Rampage
         void update(const Camera &player, double dt, EncounterEvents &events, bool freeLook = false, bool triggerHeld = false);
     };
 
-    Level loadLevel(std::optional<int> number = std::nullopt, const PlayerStats &stats = {},
+    Level loadLevel(Edition edition, std::optional<int> number = std::nullopt, const PlayerStats &stats = {},
                     const ActorSystem::Defeated &defeated = {});
 } // namespace Rampage

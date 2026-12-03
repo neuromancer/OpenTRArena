@@ -2,7 +2,7 @@
 
 OpenTRArena is a native port of Bethesda Softworks’ 1993 DOS game **The Terminator: Rampage**, built on OpenTESArena. As a Resistance fighter sent back in time, you descend through 32 floors of the Cyberdyne complex to stop Skynet.
 
-The port plays the full retail CD release with its original maps, sprites, menus, cinematics, sound effects, and AdLib score. Choose the classic software renderer with keyboard turning or Vulkan with mouselook.
+The port plays the full retail CD release and the single-level DOS demo. Both editions use their original maps, sprites, menus, cinematics, sound effects, and AdLib score. Choose the classic software renderer with keyboard turning or Vulkan with mouselook.
 
 ## Screenshots
 
@@ -16,11 +16,13 @@ Three floors of the retail campaign, captured in Vulkan mode. Select an image to
 
 Download the ZIP for Windows x86-64, Linux x86-64, or macOS (Apple Silicon or Intel) and extract it into a writable folder. You can also build the executable yourself. [Download the latest release](https://github.com/neuromancer/OpenTRArena/releases/latest) · [Build from source](#build-from-source)
 
-Insert or mount your full PC CD, or copy its files into `gamedata/full/` beside the executable. Launch with `./rampage` on macOS and Linux or `.\rampage.exe` on Windows. Add `--modern` for Vulkan and mouselook.
+Insert or mount your full PC CD, or copy its files into `gamedata/full/` beside the executable. For the demo, put its own `GLOBAL.BSA` and `DEMO.MIF` in `gamedata/demo/`. Launch with `./rampage` on macOS and Linux or `.\rampage.exe` on Windows. Add `--modern` for Vulkan and mouselook.
+
+Rampage detects the edition from the game files. If both editions are in their standard folders, retail starts by default. Launching from the folder containing `DEMO.MIF` starts the demo. Choose **New Game** to enter its single floor with the Beretta, Uzi, and SPAS-12. The demo displays its original notice when you select a save or load option.
 
 With `--modern`, a labeled arrow at the top of the HUD points straight toward the nearest missing V-Tec part on your floor, even through walls. Once the floor’s parts are collected, it points to an access card if you need one, then to the stairs down. An upward arrow means the goal is ahead of you. A downward arrow means it is behind you.
 
-On all three systems, Rampage checks `gamedata/full/` beside the executable, the executable’s directory itself, then `gamedata/full/` and the current directory where you launched it. It also checks `../gamedata/full/` relative to the executable for source builds. If these locations have no complete installation, Rampage checks mounted media.
+On all three systems, Rampage searches beside the executable and in the current working directory, including their `gamedata/full/` and `gamedata/demo/` subdirectories. Source builds also check both subdirectories one directory above the executable. Rampage searches mounted media for game files as well.
 
 | Platform | Mounted media searched |
 | --- | --- |
@@ -30,7 +32,9 @@ On all three systems, Rampage checks `gamedata/full/` beside the executable, the
 
 | Game files | Used for |
 | --- | --- |
-| `GLOBAL.BSA` and `GAME.MIF` | Required for the campaign. They contain the maps, artwork, briefing cards, music, and sound effects. |
+| `GLOBAL.BSA` and `GAME.MIF` | Required for the retail campaign. They contain the maps, artwork, briefing cards, music, and sound effects. |
+| `GLOBAL.BSA` and `DEMO.MIF` | Required pair from the DOS demo. Keep each edition’s archive with its own map. |
+| `BSPRSNTS.IMG`, `BOXFRONT.IMG`, `COMING.IMG`, `PCDEATH.FLC` | Optional demo title, exit cards, and death movie. Put them beside `DEMO.MIF`. |
 | `G.EXE` | Supplies the exact retail palette shades. Installations without it calculate similar shades from `BITENG.COL` in the archive. |
 | `*.FLC` | Optional movies. Put them beside `GAME.MIF` for the opening, V-Tec assembly, and both endings. |
 
@@ -40,7 +44,7 @@ On all three systems, Rampage checks `gamedata/full/` beside the executable, the
 
 Passing a directory selects that copy explicitly. Omit `--modern` for the software renderer. Both renderers use the player’s light, floor fixtures, and weapon and explosion flashes. For a source build, the executable is typically `build/rampage` or `build/Release/rampage.exe`.
 
-Choose a difficulty and select **New Game** to play the briefing and enter Cyberdyne Ground Level. **Space**, **Esc**, or a left click skips the current cinematic sequence. During the victory ending, each press advances one clip.
+In the full game, choose a difficulty and select **New Game** to play the briefing and enter Cyberdyne Ground Level. **Space**, **Esc**, or a left click skips the current cinematic sequence. During the victory ending, each press advances one clip.
 
 ## Controls
 
@@ -80,13 +84,13 @@ Press **Cmd+S** or **Ctrl+S** to save a numbered PNG such as `OpenTRArena-00000.
 | --- | --- |
 | `--modern` | Use Vulkan at window resolution, capture the mouse for horizontal and vertical look, and show the objective arrow |
 | `--fullscreen` | Start in borderless fullscreen at the desktop resolution with either renderer |
-| `@N` | Start **New Game** on floor N, from 1 to 32. For example, `./build/rampage --modern @16` opens the Security Labs after the briefing. |
+| `@N` | Start **New Game** on retail floor N, from 1 to 32. For example, `./build/rampage --modern @16` opens the Security Labs after the briefing. The demo uses floor 4. |
 | `--saves-dir DIR` | Use a different directory for saved games |
 | `--cheats` | Unlock the five retail cheat shortcuts in new and loaded games |
-| `--check` | Verify the supplied retail data, render the game, and run the campaign checks |
+| `--check` | Verify the selected edition’s maps, menus, gameplay, and audio |
 | `--help` | Show the launch options |
 
-The original unlock also works during play. Hold **R + G + K + O** together, then release them. Once unlocked, **Ctrl+1** toggles the full-floor map, **Ctrl+2** toggles unlimited ammunition, **Ctrl+3** toggles damage protection, **Ctrl+4** grants all eight weapons, and **Ctrl+5** grants clearance for the current floor. Release Ctrl between shortcuts.
+The original unlock also works during play. Hold **R + G + K + O** together, then release them. Once unlocked, **Ctrl+1** toggles the full-floor map, **Ctrl+2** toggles unlimited ammunition, **Ctrl+3** toggles damage protection, **Ctrl+4** grants all available weapons (eight in retail, three in the demo), and **Ctrl+5** grants clearance for the current floor. Release Ctrl between shortcuts.
 
 ## Build from source
 
@@ -97,14 +101,14 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-To check a build with your retail data, run either command below. The first uses SDL’s headless driver. The second also checks Vulkan rendering and mouselook.
+To check a build with the game data it detects, run either command below. The first uses SDL’s headless driver. The second also checks Vulkan rendering and mouselook.
 
 ```sh
-./build/rampage --check "/path/to/retail-game"
-./build/rampage --modern --check "/path/to/retail-game"
+./build/rampage --check
+./build/rampage --modern --check
 ```
 
-The check loads all 32 floors, collects all 14 components, verifies save and load during combat, and plays the available cinematics. To register the headless check with CTest, configure with `-DRAMPAGE_TEST_DATA_DIR="/path/to/retail-game"`.
+The retail check loads all 32 floors, collects all 14 components, verifies save and load during combat, and plays the available cinematics. With demo data, the check covers its menu, level, weapons, V-Tec pickup, audio, and exit sequence. To register the retail check with CTest, configure with `-DRAMPAGE_TEST_DATA_DIR="/path/to/retail-game"`.
 
 ## Acknowledgements
 
