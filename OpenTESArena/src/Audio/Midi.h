@@ -15,6 +15,9 @@ public:
      */
     virtual void getFormat(int *sampleRate) = 0;
 
+    /* Frames per OpenAL buffer. Interactive scores can request a shorter queue. */
+    virtual int getBufferFrames() const { return 16384; }
+
     /* Read and return size is in sample frames. */
     virtual size_t read(char *buffer, size_t count) = 0;
 

@@ -129,6 +129,7 @@ public:
 	void setMusic(const MusicDefinition *musicDef, const MusicDefinition *optMusicDef = nullptr);
 
 	void playMusic(const std::string &filename, bool loop);
+	MidiSong *getCurrentMusic() { return mCurrentMidiSong.get(); }
 	void stopMusic();
 	void stopSounds();
 

@@ -154,13 +154,21 @@ namespace
         const bool unlockCheatsAtLaunch;
         uint64_t levelGeneration = 0;
         Screen screen = Screen::MainMenu, returnFromSetup = Screen::MainMenu, returnFromSlots = Screen::MainMenu;
-        bool running = true, freeLook = false, showCrosshair = false;
+        bool running = true, freeLook = false;
+        bool showCrosshair = false, showObjectiveHint = true;
         std::optional<int> startFloor;
         std::string message;
 
         explicit Game(const fs::path &saves, bool unlockCheats = false) : saveMenu(saves), unlockCheatsAtLaunch(unlockCheats)
         {
             if (!menuFont.init("FONT.DAT")) throw std::runtime_error("Cannot load the retail menu font");
+        }
+
+        void startLevelMusic()
+        {
+            audio.stopMusic();
+            audio.playMusic(explorationMusic(level->number), true);
+            setCombatMusic(audio.getCurrentMusic(), level->actors.combatMusic);
         }
 
         void enterLevel()
@@ -170,6 +178,7 @@ namespace
             ++levelGeneration;
             screen = Screen::Level;
             message.clear();
+            startLevelMusic();
         }
 
         void showSchematic(bool list)
@@ -207,9 +216,7 @@ namespace
                 screen = Screen::Level;
                 if (!played) showSchematic(false);
                 hud.showNotice({"V-TEC PPC ASSEMBLED", 5});
-                EncounterEvents events;
-                events.music = level->actors.combatMusic;
-                playEncounter(events);
+                startLevelMusic();
                 break;
             }
             }
@@ -283,11 +290,8 @@ namespace
             else if (result == SaveMenu::Result::Loaded)
             {
                 startFloor.reset();
-                enterLevel();
                 audio.stopSounds();
-                EncounterEvents events;
-                events.music = level->actors.combatMusic;
-                playEncounter(events);
+                enterLevel();
             }
         }
 
@@ -317,7 +321,6 @@ namespace
             }
             hud = {};
             enterLevel();
-            audio.playMusic(explorationMusic(level->number), true);
             // Prime enemy visibility while keeping the first weapon frame on screen.
             updateLevel(ActorSystem::Tick);
             level->actors.weapon.animation.resetTime();
@@ -385,9 +388,7 @@ namespace
             }
             if (events.music >= 0)
             {
-                const std::string cue = events.music == 0 ? explorationMusic(level->number) :
-                                        "COMBAT_" + std::to_string(events.music) + ".XFM";
-                audio.playMusic(cue, true);
+                setCombatMusic(audio.getCurrentMusic(), events.music);
             }
         }
 
@@ -469,7 +470,7 @@ namespace
                 hud.notice = {};
                 hud.hitFlashSeconds = 0.0;
                 scanFloor();
-                audio.playMusic(explorationMusic(destination), true);
+                startLevelMusic();
                 return;
             }
 
@@ -623,6 +624,10 @@ namespace
             {
                 showCrosshair = !showCrosshair;
             }
+            else if (screen == Screen::Level && k == SDLK_h)
+            {
+                showObjectiveHint = !showObjectiveHint;
+            }
             else if (screen == Screen::Level && k >= SDLK_F1 && k <= SDLK_F8)
             {
                 auto &actors = level->actors;
@@ -718,9 +723,11 @@ namespace
         std::optional<Screen> uploadedMenu;
         unsigned uploadedRevision = 0;
         Options options;
+        const bool objectiveHintAvailable; // Opt in with --modern at launch.
         bool modernInterface;
 
         Display(bool modern, bool checking, RenderWindowMode windowMode = RenderWindowMode::Window)
+            : objectiveHintAvailable(modern)
         {
             const fs::path root = Platform::getBasePath();
             options.setGraphics_ScreenWidth(960);
@@ -814,14 +821,15 @@ namespace
                 if (!scene || levelGeneration != game.levelGeneration)
                 {
                     scene = std::make_unique<LevelRenderer>(renderer, *game.level);
-                    hud = std::make_unique<GameplayHud>(renderer, *game.level);
+                    hud = std::make_unique<GameplayHud>(renderer, *game.level, objectiveHintAvailable);
                     levelGeneration = game.levelGeneration;
                 }
                 const Camera &c = game.camera;
                 camera.init(Double3(c.x, c.elevation + 0.5, c.y), 90.0 - MathUtils::radToDeg(c.angle),
                             MathUtils::radToDeg(c.pitch), options.getGraphics_VerticalFOV(), window.getSceneViewAspectRatio(), 1.0);
                 const bool showCrosshair = game.showCrosshair && game.screen == Screen::Level;
-                scene->draw(*game.level, camera, c.angle, makeUi(hud->draw(*game.level, c, game.hud, window, showCrosshair)));
+                const auto elements = hud->draw(*game.level, c, game.hud, window, showCrosshair, game.showObjectiveHint);
+                scene->draw(*game.level, camera, c.angle, makeUi(elements));
                 return;
             }
 
@@ -2180,6 +2188,12 @@ namespace
         if (marks == 0 || captureView(display, game) != opening)
             throw std::runtime_error("I did not toggle the crosshair on and off");
 
+        game.key(SDLK_h);
+        const bool hintChanged = captureView(display, game) != opening;
+        game.key(SDLK_h);
+        if (hintChanged != vulkan || captureView(display, game) != opening)
+            throw std::runtime_error("H did not toggle the modern objective hint correctly");
+
         checkLighting(game, display, opening);
         if (vulkan)
         {
@@ -2262,6 +2276,51 @@ namespace
         }
     }
 
+    void checkEncounterMusic()
+    {
+        auto &device = MidiDevice::get();
+        auto score = device.open(explorationMusic(1));
+        auto walk = device.open(explorationMusic(1));
+        auto combat = device.open("COMBAT_1.XFM");
+        if (!score || !walk || !combat) throw std::runtime_error("Missing encounter music");
+        for (auto *song : {score.get(), walk.get(), combat.get()}) song->setLoop(true);
+
+        using Tick = std::array<int16_t, 800>; // One 120 Hz XMIDI tick at 48 kHz, stereo.
+        const auto readTick = [](MidiSong &song) {
+            Tick pcm;
+            if (song.read(reinterpret_cast<char *>(pcm.data()), pcm.size() / 2) != pcm.size() / 2)
+                throw std::runtime_error("Encounter music stopped early");
+            return pcm;
+        };
+        Tick playing{}, paused{};
+        int tick = 0;
+        for (; tick < 260; ++tick)
+        {
+            if (tick == 90) setCombatMusic(score.get(), 1);
+            if (tick == 91) setCombatMusic(score.get(), 0);
+            paused = readTick(*walk);
+            playing = readTick(*score);
+            if (playing != paused) break;
+        }
+        // A one-tick sighting latches combat at the next WALK_1 bar (14 + 240 ticks).
+        if (std::abs(tick - 254) > 2 || playing != readTick(*combat))
+            throw std::runtime_error("Combat did not start on the walking bar line");
+
+        for (tick = 1; tick < 6980; ++tick)
+        {
+            if (tick == 3000) setCombatMusic(score.get(), 2);
+            if (tick == 3300) setCombatMusic(score.get(), 0); // After the first CC119 at tick 3277.
+            playing = readTick(*score);
+            if (playing != readTick(*combat)) break;
+        }
+        // COMBAT_1 loops from tick 3494 to 14. The second marker authorizes the return.
+        if (std::abs(tick - 6974) > 2 || playing != paused)
+            throw std::runtime_error("Combat music missed its return marker");
+        for (int i = 0; i < 120; ++i)
+            if (readTick(*score) != readTick(*walk))
+                throw std::runtime_error("Exploration music lost its position during combat");
+    }
+
     void checkAudio()
     {
         auto &vfs = VFS::Manager::get();
@@ -2299,6 +2358,7 @@ namespace
                 throw std::runtime_error("Could not render audible music from " + name);
             }
         }
+        checkEncounterMusic();
         for (const std::string &name : effects)
         {
             VOCFile effect;
@@ -2387,7 +2447,7 @@ int main(int argc, char **argv)
             else if (arg == "--help")
             {
                 std::cout << Usage << "\n"
-                             "  --modern   Use Vulkan and capture the mouse for free look in the level.\n"
+                             "  --modern   Use Vulkan with mouselook and show the objective arrow.\n"
                              "  --fullscreen   Start in borderless fullscreen at the desktop resolution.\n"
                              "  --cheats   Unlock the Ctrl+1 through Ctrl+5 shortcuts in new and loaded games.\n"
                              "  --check    Verify the retail menu, gameplay, saves and audio, then exit.\n"

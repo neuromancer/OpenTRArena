@@ -84,7 +84,7 @@ namespace Rampage
     struct EncounterEvents
     {
         std::vector<int> sounds; // Slots in the level's @SOUND table.
-        int music = -1;          // Zero resumes exploration, 1..4 select a combat cue.
+        int music = -1;          // Contact change. Zero clears combat, 1..4 request a combat cue.
         bool playerHit = false;
     };
 

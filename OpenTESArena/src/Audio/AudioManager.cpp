@@ -138,7 +138,6 @@ private:
 	std::thread mThread;
 
 	/* Playback source and buffer queue. */
-	static constexpr int sBufferFrames = 16384;
 	ALuint mSource;
 	std::array<ALuint, 4> mBuffers;
 	ALuint mBufferIdx;
@@ -229,7 +228,10 @@ private:
 		/* Temporary storage to read samples into, before passing to OpenAL.
 		 * Kept here to avoid reallocating it during playback.
 		 */
-		Buffer<char> buffer(sBufferFrames * mFrameSize);
+		const int bufferFrames = mSong->getBufferFrames();
+		Buffer<char> buffer(bufferFrames * mFrameSize);
+		const int halfBufferMillis = bufferFrames * 500 / static_cast<int>(mSampleRate);
+		const auto pollInterval = std::chrono::milliseconds(std::clamp(halfBufferMillis, 1, 50));
 
 		while (!mQuit.load())
 		{
@@ -273,7 +275,7 @@ private:
 			{
 				/* Wait until a buffer in the queue has been processed. */
 				do {
-					std::this_thread::sleep_for(std::chrono::milliseconds(50));
+					std::this_thread::sleep_for(pollInterval);
 					if (mQuit.load()) break;
 					alGetSourcei(mSource, AL_BUFFERS_PROCESSED, &processed);
 				} while (processed == 0);

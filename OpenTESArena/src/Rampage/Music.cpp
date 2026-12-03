@@ -1,14 +1,18 @@
 #include "Music.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
+#include <mutex>
 #include <string_view>
+#include <utility>
 
 #include <adlmidi.h>
 
 #include "components/debug/Debug.h"
 #include "components/utilities/Bytes.h"
+#include "components/utilities/String.h"
 #include "components/vfs/manager.hpp"
 
 namespace
@@ -70,11 +74,9 @@ namespace
         return false;
     }
 
-    class AdLibSong final : public MidiSong
+    struct AdLibSong final : MidiSong
     {
         Player player;
-
-    public:
         explicit AdLibSong(Player player) : player(std::move(player)) {}
 
         void getFormat(int *sampleRate) override { *sampleRate = SampleRate; }
@@ -98,6 +100,125 @@ namespace
             return true;
         }
     };
+
+    std::unique_ptr<AdLibSong> openCue(const std::string &name)
+    {
+        Buffer<std::byte> sequence;
+        if (!VFS::Manager::get().readCaseInsensitive(name.c_str(), &sequence))
+        {
+            return nullptr;
+        }
+        Player player(adl_init(SampleRate), adl_close);
+        if (!player || adl_switchEmulator(player.get(), ADLMIDI_EMU_YMFM_OPL2) < 0)
+        {
+            return nullptr;
+        }
+        adl_setNumChips(player.get(), 1);
+        adl_setVolumeRangeModel(player.get(), ADLMIDI_VolumeModel_AIL);
+        adl_setAutoArpeggio(player.get(), 0);
+        if (!loadInstruments(player.get()))
+        {
+            DebugLogWarning("Could not load AdLib instruments from SAMPLE.AD.");
+            return nullptr;
+        }
+        if (adl_openData(player.get(), sequence.begin(), sequence.getCount()) < 0)
+        {
+            DebugLogWarning(name + ": " + adl_errorInfo(player.get()));
+            return nullptr;
+        }
+        return std::make_unique<AdLibSong>(std::move(player));
+    }
+
+    class LevelSong final : public MidiSong
+    {
+        std::array<std::unique_ptr<AdLibSong>, 5> cues;
+        const double walkBarSeconds;
+        int playing = 0, queuedCombat = 0, contact = 0;
+        std::mutex requests;
+        bool returnAtLoopEnd = false;
+
+        int walkBar() const
+        {
+            // All seven retail walk sequences change from a pickup to 4/4 at XMIDI tick 14.
+            const double elapsed = adl_positionTell(cues[0]->player.get()) - 14.0 / 120.0;
+            return elapsed < 0.0 ? 0 : 1 + static_cast<int>(elapsed / walkBarSeconds);
+        }
+
+    public:
+        LevelSong(std::unique_ptr<AdLibSong> walk, int beatMicroseconds)
+            : walkBarSeconds(4.0 * beatMicroseconds / 1000000.0)
+        {
+            cues[0] = std::move(walk);
+            for (int i = 1; i < static_cast<int>(cues.size()); ++i)
+            {
+                cues[i] = openCue("COMBAT_" + std::to_string(i) + ".XFM");
+                if (!cues[i]) continue;
+                ADL_MIDIPlayer *player = cues[i]->player.get();
+                // Retail 1196:09df samples enemy contact at CC119. In all four combat
+                // sequences the following bar line is the XMIDI loop end (CC117).
+                adl_setTriggerHandler(player, [](void *user, unsigned, size_t) {
+                    auto &song = *static_cast<LevelSong *>(user);
+                    const std::lock_guard lock(song.requests);
+                    if (song.contact == 0) song.returnAtLoopEnd = true;
+                }, this);
+                adl_setLoopEndHook(player, [](void *user) {
+                    auto &song = *static_cast<LevelSong *>(user);
+                    if (song.returnAtLoopEnd)
+                    {
+                        const std::lock_guard lock(song.requests);
+                        song.playing = 0; // The walk decoder is still at the bar where combat began.
+                        song.queuedCombat = song.contact;
+                        song.returnAtLoopEnd = false;
+                    }
+                }, this);
+            }
+        }
+
+        void setContact(int cue)
+        {
+            if (cue < 0 || cue >= static_cast<int>(cues.size()) || !cues[cue]) return;
+            const std::lock_guard lock(requests);
+            contact = cue;
+            if (playing == 0 && queuedCombat == 0) queuedCombat = cue;
+        }
+
+        void getFormat(int *sampleRate) override { cues[0]->getFormat(sampleRate); }
+        int getBufferFrames() const override { return 1024; }
+
+        size_t read(char *buffer, size_t frames) override
+        {
+            size_t total = 0;
+            while (total < frames)
+            {
+                const bool walking = playing == 0;
+                const int bar = walking ? walkBar() : 0;
+                const size_t count = std::min(frames - total, size_t(SampleRate / 120));
+                const size_t received = cues[playing]->read(buffer + total * 2 * sizeof(int16_t), count);
+                total += received;
+                if (received < count) break;
+
+                if (walking && walkBar() != bar)
+                {
+                    const std::lock_guard lock(requests);
+                    if (queuedCombat != 0)
+                    {
+                        playing = std::exchange(queuedCombat, 0);
+                        adl_positionRewind(cues[playing]->player.get());
+                    }
+                }
+            }
+            return total;
+        }
+
+        bool setLoop(bool loop) override
+        {
+            for (auto &cue : cues)
+                if (cue) cue->setLoop(loop);
+            return true;
+        }
+
+        bool seek(size_t frame) override { return cues[playing]->seek(frame); }
+    };
 }
 
 void Rampage::AdLibDevice::init()
@@ -107,30 +228,22 @@ void Rampage::AdLibDevice::init()
 
 MidiSongPtr Rampage::AdLibDevice::open(const std::string &name)
 {
-    Buffer<std::byte> sequence;
-    if (!VFS::Manager::get().readCaseInsensitive(name.c_str(), &sequence))
+    auto song = openCue(name);
+    const std::string filename = String::toUppercase(name);
+    // The XMIDI player uses fixed 120 Hz ticks. Its converted sequence retains only
+    // the pickup tempo, so take the 4/4 quarter-note lengths from the retail WALK cues.
+    constexpr std::array beatMicroseconds = {500000, 625000, 625000, 557292, 625000, 500000, 463542};
+    if (song && filename.size() == 10 && filename.starts_with("WALK_") && filename.ends_with(".XFM") &&
+        filename[5] >= '1' && filename[5] <= '7')
     {
-        return nullptr;
+        return std::make_unique<LevelSong>(std::move(song), beatMicroseconds[filename[5] - '1']);
     }
-    Player player(adl_init(SampleRate), adl_close);
-    if (!player || adl_switchEmulator(player.get(), ADLMIDI_EMU_YMFM_OPL2) < 0)
-    {
-        return nullptr;
-    }
-    adl_setNumChips(player.get(), 1);
-    adl_setVolumeRangeModel(player.get(), ADLMIDI_VolumeModel_AIL);
-    adl_setAutoArpeggio(player.get(), 0);
-    if (!loadInstruments(player.get()))
-    {
-        DebugLogWarning("Could not load AdLib instruments from SAMPLE.AD.");
-        return nullptr;
-    }
-    if (adl_openData(player.get(), sequence.begin(), sequence.getCount()) < 0)
-    {
-        DebugLogWarning(name + ": " + adl_errorInfo(player.get()));
-        return nullptr;
-    }
-    return std::make_unique<AdLibSong>(std::move(player));
+    return song;
+}
+
+void Rampage::setCombatMusic(MidiSong *song, int cue)
+{
+    if (auto *level = dynamic_cast<LevelSong *>(song)) level->setContact(cue);
 }
 
 std::string Rampage::explorationMusic(int levelNumber)

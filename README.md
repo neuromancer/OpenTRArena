@@ -18,6 +18,8 @@ Download the ZIP for Windows x86-64, Linux x86-64, or macOS (Apple Silicon or In
 
 Insert or mount your full PC CD, or copy its files into `gamedata/full/` beside the executable. Launch with `./rampage` on macOS and Linux or `.\rampage.exe` on Windows. Add `--modern` for Vulkan and mouselook.
 
+With `--modern`, a labeled arrow at the top of the HUD points straight toward the nearest missing V-Tec part on your floor, even through walls. Once the floor’s parts are collected, it points to an access card if you need one, then to the stairs down. An upward arrow means the goal is ahead of you. A downward arrow means it is behind you.
+
 On all three systems, Rampage checks `gamedata/full/` beside the executable, the executable’s directory itself, then `gamedata/full/` and the current directory where you launched it. It also checks `../gamedata/full/` relative to the executable for source builds. If these locations have no complete installation, Rampage checks mounted media.
 
 | Platform | Mounted media searched |
@@ -56,6 +58,7 @@ Choose a difficulty and select **New Game** to play the briefing and enter Cyber
 | + / − | Cycle M-30 ammunition or PPC power. Pressing the equipped weapon’s F7 or F8 key also cycles it. |
 | M / T | Toggle the map / target identification |
 | I | Toggle the aiming crosshair. It starts off. |
+| H | Toggle the objective arrow during `--modern` gameplay. It starts on. |
 | V | Open the V-Tec schematic. F1 opens its component list. |
 | Esc or Tab | Open Setup and release the mouse. Choose **Continue** or press Esc to resume. |
 | Cmd+Enter or Ctrl+Enter | Toggle fullscreen on any screen |
@@ -75,7 +78,7 @@ Press **Cmd+S** or **Ctrl+S** to save a numbered PNG such as `OpenTRArena-00000.
 
 | Option | Effect |
 | --- | --- |
-| `--modern` | Use Vulkan at window resolution and capture the mouse for horizontal and vertical look |
+| `--modern` | Use Vulkan at window resolution, capture the mouse for horizontal and vertical look, and show the objective arrow |
 | `--fullscreen` | Start in borderless fullscreen at the desktop resolution with either renderer |
 | `@N` | Start **New Game** on floor N, from 1 to 32. For example, `./build/rampage --modern @16` opens the Security Labs after the briefing. |
 | `--saves-dir DIR` | Use a different directory for saved games |

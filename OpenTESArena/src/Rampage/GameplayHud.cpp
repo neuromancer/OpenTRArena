@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 
 #include "../Assets/CFAFile.h"
 #include "../Assets/IMGFile.h"
+#include "../Math/MathUtils.h"
 #include "../Rendering/RendererUtils.h"
 #include "../Rendering/Window.h"
 #include "../UI/TextRenderUtils.h"
@@ -21,6 +23,22 @@ namespace
     {
         const int heading = static_cast<int>(std::lround(128.0 - angle * (256.0 / std::numbers::pi)));
         return ((heading + 16) & 511) >> 5; // Retail 16-way compass, zero toward +Y.
+    }
+
+    // Collect missing parts and obtain clearance before heading downstairs.
+    enum class Objective { VtecPart, AccessCard, Exit };
+
+    std::optional<Objective> objectiveAt(const Level &level, int cell)
+    {
+        const auto &stats = level.actors.stats;
+        const Pickup item = level.pickupAt(cell);
+        if (isVtecPart(item) && !stats.vtecParts.test(static_cast<int>(item) - static_cast<int>(Pickup::FirstVtecPart)))
+            return Objective::VtecPart;
+        if (item == Pickup::AccessCard && level.requiresAccessCard() && stats.accessThrough < level.number)
+            return Objective::AccessCard;
+        if (level.number < level.floorCount && level.stairDirection(cell % level.width, cell / level.width) > 0)
+            return Objective::Exit;
+        return std::nullopt;
     }
 
     // G.EXE 3f0b reads two 4-pixel glyphs per byte, 48 bytes per scanline.
@@ -75,7 +93,7 @@ namespace
         return texture;
     }
 
-    Span2D<uint32_t> clearTexture(ScopedUiTextureRef &texture)
+    Span2D<uint32_t> clearTexture(ScopedUiTextureRef &texture, uint32_t background = 0)
     {
         auto locked = texture.lockTexels();
         if (!locked.isValid())
@@ -83,7 +101,7 @@ namespace
             throw std::runtime_error("Could not update a Rampage HUD texture");
         }
         auto pixels = locked.getTexels32();
-        pixels.fill(0);
+        pixels.fill(background);
         return pixels;
     }
 
@@ -146,8 +164,14 @@ Rampage::GameplayHud::WeaponArt &Rampage::GameplayHud::getWeaponArt(WeaponType t
     return art;
 }
 
-Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level) : renderer(renderer), font(getHudFont())
+Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level, bool objectiveHintAvailable)
+    : renderer(renderer), font(getHudFont())
 {
+    if (objectiveHintAvailable)
+    {
+        for (int cell = 0; cell < static_cast<int>(level.walls.size()); ++cell)
+            if (objectiveAt(level, cell)) objectiveCells.push_back(cell);
+    }
     IMGFile image;
     if (!image.init("TARGET.IMG"))
     {
@@ -301,8 +325,56 @@ void Rampage::GameplayHud::drawMap(Span2D<uint32_t> pixels, const Level &level, 
     label(pixels, font, 6, 67, "X:" + std::to_string(map.cell.x) + " Y:" + std::to_string(map.cell.y), pal[4]);
 }
 
+bool Rampage::GameplayHud::updateObjectiveHint(const Level &level, const Camera &camera)
+{
+    Objective goal = Objective::Exit;
+    double nearestDistanceSq = std::numeric_limits<double>::infinity();
+    Double2 offset;
+    for (const int cell : objectiveCells)
+    {
+        const auto candidate = objectiveAt(level, cell);
+        if (!candidate) continue;
+        const Double2 delta(cell % level.width + 0.5 - camera.x, cell / level.width + 0.5 - camera.y);
+        const double distanceSq = delta.lengthSquared();
+        if (*candidate < goal || (*candidate == goal && distanceSq < nearestDistanceSq))
+        {
+            goal = *candidate;
+            nearestDistanceSq = distanceSq;
+            offset = delta;
+        }
+    }
+    if (!std::isfinite(nearestDistanceSq) || nearestDistanceSq == 0.0) return false;
+
+    // Ahead is up on the indicator. Increasing map yaw turns the player to the right.
+    constexpr double step = std::numbers::pi / 16.0;
+    const double bearing = std::remainder(std::atan2(offset.y, offset.x) - camera.angle, 2.0 * std::numbers::pi);
+    const int heading = static_cast<int>(std::lround(bearing / step));
+    constexpr std::string_view names[] = {"V-TEC PART", "ACCESS CARD", "EXIT"};
+    const auto text = names[static_cast<int>(goal)];
+    if (heading == hintHeading && text == hintLabel) return true;
+    if (text != hintLabel)
+        objectiveHint = makeTexture(renderer, 17 + TextRenderUtils::getLinePixelWidth(text, font), 13);
+    auto pixels = clearTexture(objectiveHint, Color(0, 0, 0, 160).toRGBA());
+    const Color color = level.palette[14];
+    const double angle = heading * step;
+    const Double2 forward(std::sin(angle), -std::cos(angle));
+    const auto point = [&](int ahead, int right) {
+        return Int2(6 + static_cast<int>(std::lround(ahead * forward.x - right * forward.y)),
+                    6 + static_cast<int>(std::lround(ahead * forward.y + right * forward.x)));
+    };
+    const Int2 tip = point(5, 0);
+    for (const Int2 end : {point(-4, 0), point(1, -3), point(1, 3)})
+        for (const Int2 p : MathUtils::bresenhamLine(end, tip))
+            pixels.set(p.x, p.y, color.toRGBA());
+    label(pixels, font, 15, 3, text, color);
+    objectiveHint.unlockTexels();
+    hintLabel = text;
+    hintHeading = heading;
+    return true;
+}
+
 Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const Camera &camera, const HudState &state,
-                                                       const Window &window, bool showCrosshair)
+                                                       const Window &window, bool showCrosshair, bool showObjectiveHint)
 {
     const ActorSystem &actors = level.actors;
     const auto &pal = level.palette;
@@ -430,6 +502,9 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         lastScanner = view;
     }
     add(readouts, {0, 0}, -canvas.x, -canvas.y);
+    if (showObjectiveHint && !objectiveCells.empty() && stats.health > 0 && actors.victoryTicks < 0 &&
+        updateObjectiveHint(level, camera))
+        add(objectiveHint, {(ScreenWidth - objectiveHint.getWidth()) / 2, 1}, 0, -canvas.y);
     add(vitals, {0, VitalsY}, -canvas.x, bottom);
     add(scanner, {ScannerX, ScannerY}, right, bottom);
     add(art.name, {311 - art.name.getWidth(), 189}, right, bottom);

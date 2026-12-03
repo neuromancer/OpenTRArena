@@ -27,9 +27,9 @@ namespace Rampage
     class GameplayHud
     {
       public:
-        GameplayHud(Renderer &renderer, const Level &level);
+        GameplayHud(Renderer &renderer, const Level &level, bool objectiveHintAvailable);
         Span<const RenderElement2D> draw(const Level &level, const Camera &camera, const HudState &state,
-                                         const Window &window, bool showCrosshair);
+                                         const Window &window, bool showCrosshair, bool showObjectiveHint);
 
       private:
         struct Picture
@@ -61,7 +61,10 @@ namespace Rampage
         std::array<WeaponArt, Weapons.size()> weaponArt;
         Picture targetFrame;
         std::array<std::vector<Picture>, Enemies.size()> portraits;
-        ScopedUiTextureRef readouts, vitals, scanner, fullMap, hitFlash, crosshair;
+        ScopedUiTextureRef readouts, vitals, scanner, fullMap, hitFlash, crosshair, objectiveHint;
+        std::vector<int> objectiveCells;
+        std::string_view hintLabel;
+        int hintHeading = 0;
         std::array<uint8_t, 256> flatColors{};
         std::optional<std::array<int, 7>> lastReadouts;
         PlayerStats::Ammo lastAmmo = PlayerStats::Bullets;
@@ -73,6 +76,7 @@ namespace Rampage
 
         void drawMap(Span2D<uint32_t> pixels, const Level &level, const MapView &map) const;
         void drawFullMap(const Level &level, const Camera &camera);
+        bool updateObjectiveHint(const Level &level, const Camera &camera);
         WeaponArt &getWeaponArt(WeaponType type, const Palette &palette);
     };
 } // namespace Rampage

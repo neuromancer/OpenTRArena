@@ -12,4 +12,5 @@ namespace Rampage
     };
 
     std::string explorationMusic(int levelNumber);
+    void setCombatMusic(MidiSong *song, int cue);
 }

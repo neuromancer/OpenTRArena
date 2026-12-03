@@ -15,7 +15,8 @@ mouselook. To select a specific installation, pass its path.
 
 Add --fullscreen to start in fullscreen, or press Cmd+Enter or Ctrl+Enter
 to toggle it. Choose New Game to play. Press I to toggle the aiming crosshair.
-Esc opens Setup, where you can save or load.
+In modern mode, press H to hide or show the objective arrow. Esc opens Setup,
+where you can save or load.
 The Linux build targets Ubuntu 24.04 x86-64 or a compatible desktop system.
 Modern mode uses the system graphics driver on Windows and Linux and the
 bundled MoltenVK runtime on macOS.
