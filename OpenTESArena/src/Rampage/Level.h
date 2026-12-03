@@ -102,7 +102,7 @@ namespace Rampage
         int wallTexture(int x, int y) const;
         static std::array<Double2, 2> edgeEndpoints(int x, int y, int direction);
         std::array<Double2, 2> diagonalEndpoints(int x, int y) const;
-        bool blocksDiagonalMovement(Int2 position, bool enemy) const;
+        bool blocksMovementMask(Int2 position, bool enemy) const;
         bool crossesDiagonal(Double2 start, Double2 end) const;
         RaisedPlatform platform(uint16_t word) const;
         RaisedPlatform platform(int x, int y) const { return platform(walls[y * width + x]); }
@@ -113,7 +113,7 @@ namespace Rampage
         bool isDoor(int x, int y) const;
         std::optional<int> openDoorAt(int x, int y);
         bool blocksSight(int x, int y) const;
-        bool blocksActor(int x, int y, double elevation = 0.0, bool solidDiagonal = true) const;
+        bool blocksActor(int x, int y, double elevation = 0.0, bool includeMasks = true) const;
         int scenerySprite(int flat) const;
         int impactLightRadius(int flat) const;
         bool destroyScenery(int key);

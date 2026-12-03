@@ -21,7 +21,7 @@ int Rampage::moveCamera(const Level &level, Camera &camera, double forward, doub
     int stairs = 0;
     const auto canStand = [&](double x, double y) {
         const Int2 position(static_cast<int>(x * ActorSystem::Units), static_cast<int>(y * ActorSystem::Units));
-        if (level.blocksDiagonalMovement(position, false)) return false;
+        if (level.blocksMovementMask(position, false)) return false;
         for (double cy : {y - radius, y + radius})
         {
             for (double cx : {x - radius, x + radius})

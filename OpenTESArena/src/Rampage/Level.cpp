@@ -454,6 +454,21 @@ namespace
             }
         }
     }
+
+    bool movementMaskBlocks(const Rampage::Level &level, uint16_t word, int col, int row)
+    {
+        if ((word >> 12) == 0xD)
+        {
+            const int center = (word & 0x100) ? 15 - row : row;
+            return std::abs(col - center) <= 3; // DS:a598/a698.
+        }
+        // fc02 selects the 16x16 furniture mask at DS:a498 for solid MAP1 flats.
+        // Its radius is four samples around (7.5, 7.5).
+        if ((word & 0xF200) != 0x8000) return false;
+        const size_t flat = word & 0xFF;
+        return flat < level.flats.size() && level.flats[flat].solid() &&
+               std::abs(2 * col - 15) + std::abs(2 * row - 15) <= 8;
+    }
 } // namespace
 
 Rampage::Door::Door(const Level &level, int x, int z)
@@ -552,10 +567,10 @@ std::array<Double2, 2> Rampage::Level::diagonalEndpoints(int x, int y) const
     return {origin + edge[0], origin + edge[1]};
 }
 
-bool Rampage::Level::blocksDiagonalMovement(Int2 position, bool enemy) const
+bool Rampage::Level::blocksMovementMask(Int2 position, bool enemy) const
 {
-    // f6e3 samples the centre on a 16x16 grid. fb5c stamps the surrounding
-    // cells' masks 11 samples apart for the player, 13 for a moving enemy.
+    // At standing height f6e3 samples MAP1. fb5c stamps the surrounding 16x16
+    // masks 11 samples apart for the player, 13 for a moving enemy.
     const int cellX = position.x >> 7, cellY = position.y >> 7;
     const int sampleX = (position.x & 127) >> 3, sampleY = (position.y & 127) >> 3;
     const int stride = enemy ? 13 : 11;
@@ -567,9 +582,8 @@ bool Rampage::Level::blocksDiagonalMovement(Int2 position, bool enemy) const
         {
             const int col = sampleX - dx * stride;
             const int x = cellX + dx, y = cellY + dy;
-            if (col < 0 || col >= 16 || !contains(x, y) || wallType(x, y) != ArenaVoxelType::Diagonal) continue;
-            const int center = (walls[y * width + x] & 0x100) ? 15 - row : row;
-            if (std::abs(col - center) <= 3) return true; // DS:a598/a698.
+            if (col >= 0 && col < 16 && contains(x, y) && movementMaskBlocks(*this, walls[y * width + x], col, row))
+                return true;
         }
     }
     return false;
@@ -678,7 +692,7 @@ bool Rampage::Level::blocksSight(int x, int y) const
     return box.bottom < 0.48 ? box.top > 0.48 : box.bottom < 0.64;
 }
 
-bool Rampage::Level::blocksActor(int x, int y, double elevation, bool solidDiagonal) const
+bool Rampage::Level::blocksActor(int x, int y, double elevation, bool includeMasks) const
 {
     if (!contains(x, y))
     {
@@ -706,17 +720,10 @@ bool Rampage::Level::blocksActor(int x, int y, double elevation, bool solidDiago
         if (!(word & 0x100)) return true;
         break;
     case ArenaVoxelType::Diagonal:
-        if (solidDiagonal) return true;
-        break;
     case ArenaVoxelType::None: break;
     default: return true;
     }
-    const int floorFlat = (floors[cell] & 0xFF) - 1;
-    if (floorFlat >= 0 && floorFlat < static_cast<int>(flats.size()) && flats[floorFlat].solid())
-    {
-        return true;
-    }
-    return (word >> 12) == 8 && (word & 0xFF) < flats.size() && flats[word & 0xFF].solid();
+    return includeMasks && movementMaskBlocks(*this, word, 8, 8);
 }
 
 int Rampage::Level::scenerySprite(int index) const

@@ -234,7 +234,7 @@ namespace
         for (const Int2 p : {next, Int2(next.x, from.y), Int2(from.x, next.y)})
         {
             const Int2 cell = cellOf(p);
-            if (!level.blocksActor(cell.x, cell.y, 0.0, false) && !level.blocksDiagonalMovement(p, true))
+            if (!level.blocksActor(cell.x, cell.y, 0.0, false) && !level.blocksMovementMask(p, true))
             {
                 actor.position = p;
                 break;
