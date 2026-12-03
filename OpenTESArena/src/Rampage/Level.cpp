@@ -436,6 +436,14 @@ namespace
                     else place(x, y, floorFlat, 0.0, true);
                 }
                 if ((level.walls[cell] >> 12) != 8) continue;
+                const int flat = level.walls[cell] & 255;
+                if ((level.walls[cell] >> 8) == 0x80 && flat < static_cast<int>(level.flats.size()))
+                {
+                    // 127b uses S as a light strength only on indestructible MAP1 flats.
+                    const auto &def = level.flats[flat];
+                    if (def.threshold == 0 && def.sound > 0 && def.sound <= 255 && level.lights.size() < 256)
+                        level.lights.push_back({{x * 128 + 64, y * 128 + 64}, def.sound * 160});
+                }
                 if (const auto enemy = level.enemySpawnAt(cell))
                     level.actors.spawn(*enemy, x, y);
                 else
@@ -713,6 +721,17 @@ int Rampage::Level::scenerySprite(int index) const
     const auto &flat = flats[index];
     // d271 uses the low byte of the global animation tick, shared by all placed flats.
     return flat.firstSprite + static_cast<uint8_t>(actors.ticks) % flat.frameCount;
+}
+
+int Rampage::Level::impactLightRadius(int flat) const
+{
+    const auto variant = [&](int item, int count) {
+        return itemFlats[item] >= 0 && flat >= itemFlats[item] && flat < itemFlats[item] + count;
+    };
+    if (variant(49, 3)) return 1000;
+    if (variant(40, 3) || variant(41, 3) || (itemFlats[18] >= 0 &&
+        (flat == itemFlats[18] + 3 || flat == itemFlats[18] + 4))) return 500;
+    return 0; // 43d6 passes zero for scenery debris.
 }
 
 bool Rampage::Level::destroyScenery(int key)

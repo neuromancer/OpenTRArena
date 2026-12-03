@@ -207,6 +207,7 @@ namespace
         out.fields(0, level.impacts.size());
         for (const auto &e : level.impacts)
             out.fields(e.flat, e.frame, e.position.x, e.position.y, e.elevation, e.mirrored);
+        out.fields(actors.muzzleFlash);
         return out.stream.str();
     }
 
@@ -427,6 +428,8 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
                     std::isfinite(e.elevation) && std::abs(e.elevation) <= 256.0);
             level.impacts.push_back(e);
         }
+        in.stream >> std::ws;
+        if (!in.stream.eof()) in.fields(actors.muzzleFlash);
     }
     in.stream >> std::ws;
     require(in.stream.eof());

@@ -33,6 +33,7 @@ add_executable(rampage
     ${src}/Rampage/MenuArt.cpp
     ${src}/Rampage/Music.cpp
     ${src}/Rampage/Level.cpp
+    ${src}/Rampage/Lighting.cpp
     ${src}/Rampage/LevelRenderer.cpp
     ${src}/Rampage/SaveGame.cpp
     ${src}/Rampage/SaveMenu.cpp
@@ -42,6 +43,7 @@ add_executable(rampage
     ${src}/Assets/CIFFile.cpp
     ${src}/Assets/DFAFile.cpp
     ${src}/Assets/FLCFile.cpp
+    ${src}/Assets/ExeUnpacker.cpp
     ${src}/Assets/Compression.cpp
     ${src}/Assets/IMGFile.cpp
     ${src}/Assets/COLFile.cpp

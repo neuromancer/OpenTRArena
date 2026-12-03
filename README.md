@@ -21,13 +21,14 @@ Copy the following files from your full PC CD release into `gamedata/full/` besi
 | Game files | Used for |
 | --- | --- |
 | `GLOBAL.BSA` and `GAME.MIF` | Required for the campaign. They contain the maps, artwork, briefing cards, music, and sound effects. |
+| `G.EXE` | Supplies the exact retail palette shades. Installations without it calculate similar shades from `BITENG.COL` in the archive. |
 | `*.FLC` | Optional movies. Put them beside `GAME.MIF` for the opening, V-Tec assembly, and both endings. |
 
 ```sh
 ./rampage --modern "/path/to/retail-game"
 ```
 
-On Windows, run `.\rampage.exe`. Omit the directory argument when using `gamedata/full/`. Omit `--modern` for the software renderer. Both renderers currently draw the world at full brightness. For a source build, the executable is typically `build/rampage` or `build/Release/rampage.exe`.
+On Windows, run `.\rampage.exe`. Omit the directory argument when using `gamedata/full/`. Omit `--modern` for the software renderer. Both renderers use the player’s light, floor fixtures, and weapon and explosion flashes. For a source build, the executable is typically `build/rampage` or `build/Release/rampage.exe`.
 
 Choose a difficulty and select **New Game** to play the briefing and enter Cyberdyne Ground Level. **Space**, **Esc**, or a left click skips the current cinematic sequence. During the victory ending, each press advances one clip.
 

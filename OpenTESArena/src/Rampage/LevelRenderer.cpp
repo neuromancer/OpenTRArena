@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
-#include <numeric>
+#include <tuple>
 #include <stdexcept>
 
 #include "../Rendering/RenderCamera.h"
@@ -47,16 +47,16 @@ namespace
         return id;
     }
 
-    std::vector<std::vector<Quad>> makeSurfaces(const Level &level)
+    auto makeSurfaces(const Level &level)
     {
         const int tileCount = static_cast<int>(level.tiles.size());
         const double ceiling = level.ceilingUnits / 100.0;
-        std::vector<std::vector<Quad>> faces(2 * tileCount); // Opaque batches followed by alpha-tested batches.
-        const auto side = [&](int batch, double lx, double lz, double rx, double rz, double bottom, double top) {
-            faces[batch].push_back(
+        std::map<std::pair<int, LitSurface>, std::vector<Quad>> faces;
+        const auto side = [&](int batch, double lx, double lz, double rx, double rz, double bottom, double top, LitSurface surface = LitSurface::TwoSided) {
+            faces[{batch, surface}].push_back(
                 {Double3(lx, top, lz), Double3(rx, top, rz), Double3(rx, bottom, rz), Double3(lx, bottom, lz)});
         };
-        const auto wall = [&](int x, int y, double lx, double lz, double rx, double rz) {
+        const auto wall = [&](int x, int y, double lx, double lz, double rx, double rz, LitSurface surface) {
             if (!level.contains(x, y)) return;
             const auto type = level.wallType(x, y);
             const int tile = level.wallTexture(x, y);
@@ -64,11 +64,11 @@ namespace
             if (type == ArenaVoxelType::Raised)
             {
                 const auto box = level.platform(x, y);
-                side(tileCount + tile, lx, lz, rx, rz, box.bottom, std::min(box.top, ceiling));
+                side(tileCount + tile, lx, lz, rx, rz, box.bottom, std::min(box.top, ceiling), surface);
             }
             else
             {
-                side(type == ArenaVoxelType::TransparentWall ? tileCount + tile : tile, lx, lz, rx, rz, 0, ceiling);
+                side(type == ArenaVoxelType::TransparentWall ? tileCount + tile : tile, lx, lz, rx, rz, 0, ceiling, surface);
             }
         };
         for (int y = 0; y < level.height; ++y)
@@ -80,7 +80,7 @@ namespace
                 const int floor = level.floors[y * level.width + x] >> 8;
                 const double x1 = x + 1, z1 = y + 1;
                 const auto horizontal = [&](int tile, double h) {
-                    faces[tile].push_back({Double3(x, h, y), Double3(x1, h, y), Double3(x1, h, z1), Double3(x, h, z1)});
+                    faces[{tile, LitSurface::Horizontal}].push_back({Double3(x, h, y), Double3(x1, h, y), Double3(x1, h, z1), Double3(x, h, z1)});
                 };
                 if (type == ArenaVoxelType::Raised)
                 {
@@ -104,10 +104,10 @@ namespace
                     const double bottom = ((word >> 9) & 7) * 0.08;
                     if (tile >= 0) side(tileCount + tile, a.x, a.y, b.x, b.y, bottom, bottom + ceiling);
                 }
-                wall(x + 1, y, x1, z1, x1, y);
-                wall(x - 1, y, x, y, x, z1);
-                wall(x, y + 1, x, z1, x1, z1);
-                wall(x, y - 1, x1, y, x, y);
+                wall(x + 1, y, x1, z1, x1, y, LitSurface::West);
+                wall(x - 1, y, x, y, x, z1, LitSurface::East);
+                wall(x, y + 1, x, z1, x1, z1, LitSurface::North);
+                wall(x, y - 1, x1, y, x, y, LitSurface::South);
             }
         }
         return faces;
@@ -127,11 +127,11 @@ namespace
         return call;
     }
 
-    RenderMaterialID makeMaterial(Renderer &renderer, int texture, bool flat, bool cutout)
+    RenderMaterialID makeMaterial(Renderer &renderer, Span<const int> textures, bool flat, bool cutout)
     {
         RenderMaterialKey key;
         key.init(flat ? VertexShaderType::Entity : VertexShaderType::Basic,
-                 cutout ? FragmentShaderType::AlphaTested : FragmentShaderType::Opaque, {&texture, 1},
+                 cutout ? FragmentShaderType::AlphaTested : FragmentShaderType::Opaque, textures,
                  RenderLightingType::PerMesh, flat, true, true);
         return checked(renderer.createMaterial(key));
     }
@@ -182,25 +182,26 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
         textures.emplace_back(id, renderer);
         return id;
     };
-    const auto material = [&](int w, int h, Span<const uint8_t> pixels, bool flat) {
+    const auto image = [&](int w, int h, Span<const uint8_t> pixels) {
         const int id = texture(w, h, 1);
-        if (!renderer.populateObjectTexture8Bit(id, pixels))
-        {
-            throw std::runtime_error("Could not upload a retail texture");
-        }
-        return makeMaterial(renderer, id, flat, flat);
+        if (!renderer.populateObjectTexture8Bit(id, pixels)) throw std::runtime_error("Could not upload a retail texture");
+        return id;
     };
-    for (const Tile &tile : level.tiles)
-    {
-        materials.push_back(material(TileSize, TileSize, tile, false));
-    }
+    for (const Tile &tile : level.tiles) image(TileSize, TileSize, tile);
     for (const Sprite &sprite : level.sprites)
     {
-        materials.push_back(sprite.pixels.empty() ? -1 : material(sprite.width, sprite.height, sprite.pixels, true));
+        if (sprite.pixels.empty()) { spriteMaterials.push_back(-1); continue; }
+        const int id = image(sprite.width, sprite.height, sprite.pixels);
+        spriteMaterials.push_back(makeMaterial(renderer, {&id, 1}, true, true));
+    }
+    for (int i = 0; i < static_cast<int>(lightMaps.size()); ++i)
+    {
+        const int size = lighting.mapSize(static_cast<LitSurface>(i));
+        lightMaps[i] = texture(size, size, 1);
     }
     for (const auto &[cell, door] : level.doors)
     {
-        cutoutMaterial(level.wallTexture(door.x, door.z));
+        surfaceMaterial(level.wallTexture(door.x, door.z), true, LitSurface::TwoSided);
         auto &frames = doorMeshes[static_cast<int>(door.type)];
         if (frames.front().positionBufferID < 0)
         {
@@ -208,19 +209,15 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
         }
     }
 
-    // A fully lit identity row preserves the retail palette until Rampage's light tables are decoded.
     std::array<uint32_t, PaletteLength> palette;
     std::transform(level.palette.begin(), level.palette.end(), palette.begin(), [](Color c) {
         c.a = 255;
         return c.toRGBA();
     });
     const int paletteID = texture(PaletteLength, 1, sizeof(uint32_t));
-    const int lightTable = texture(PaletteLength, 1, 1);
-    std::array<uint8_t, PaletteLength> indices;
-    std::iota(indices.begin(), indices.end(), 0);
+    const int lightTable = image(PaletteLength, lighting.ShadeCount + 1, lighting.makeShadeTable(level.palette));
     if (!renderer.populateObjectTexture(paletteID,
-                                        {reinterpret_cast<const std::byte *>(palette.data()), sizeof(palette)}) ||
-        !renderer.populateObjectTexture8Bit(lightTable, indices))
+                                        {reinterpret_cast<const std::byte *>(palette.data()), sizeof(palette)}))
     {
         throw std::runtime_error("Could not upload the retail palette");
     }
@@ -228,8 +225,11 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
     textures.emplace_back(dither, renderer);
     const int lights = checked(renderer.createUniformBufferLights(1));
     settings.init(Colors::Black, 1.0, lights, 0, 0.0, paletteID, lightTable, dither, dither, 1, DitheringMode::None);
-    fullBrightness = checked(renderer.createMaterialInstance());
-    renderer.setMaterialInstanceMeshLightPercent(fullBrightness, 1.0);
+    for (int i = 0; i < static_cast<int>(spriteShades.size()); ++i)
+    {
+        spriteShades[i] = checked(renderer.createMaterialInstance());
+        renderer.setMaterialInstanceMeshLightPercent(spriteShades[i], (lighting.ShadeCount - i + 0.5) / (lighting.ShadeCount + 1));
+    }
     transformBuffer = checked(renderer.createUniformBufferMatrix4s(1));
     constexpr double corners[] = {0, 1, -0.5, 0, 0, -0.5, 0, 0, 0.5, 0, 1, 0.5};
     constexpr double normals[12] = {};
@@ -259,38 +259,37 @@ Rampage::LevelRenderer::~LevelRenderer()
     }
     if (mirroredTexCoords >= 0) renderer.freeVertexAttributeBuffer(mirroredTexCoords);
     if (movingTransformBuffer >= 0) renderer.freeUniformBuffer(movingTransformBuffer);
-    for (int material : materials)
+    for (int material : spriteMaterials)
     {
         if (material >= 0)
         {
             renderer.freeMaterial(material);
         }
     }
-    renderer.freeMaterialInstance(fullBrightness);
+    for (const auto &[key, id] : surfaceMaterials) renderer.freeMaterial(id);
+    for (int id : spriteShades) renderer.freeMaterialInstance(id);
     renderer.freeUniformBuffer(transformBuffer);
     renderer.freeUniformBuffer(settings.visibleLightsBufferID);
 }
 
-RenderMaterialID Rampage::LevelRenderer::cutoutMaterial(int tile)
+RenderMaterialID Rampage::LevelRenderer::surfaceMaterial(int tile, bool cutout, LitSurface surface)
 {
-    const auto [it, inserted] = cutoutMaterials.try_emplace(tile);
+    const auto [it, inserted] = surfaceMaterials.try_emplace({tile, cutout, surface});
     if (inserted)
     {
-        it->second = makeMaterial(renderer, textures[tile].get(), false, true);
-        materials.push_back(it->second);
+        const int ids[] = {textures[tile].get(), lightMaps[static_cast<int>(surface)]};
+        it->second = makeMaterial(renderer, ids, false, cutout);
     }
     return it->second;
 }
 
 void Rampage::LevelRenderer::buildSurfaces(const Level &level)
 {
-    const auto surfaces = makeSurfaces(level);
-    for (size_t tile = 0; tile < surfaces.size(); ++tile)
+    const int tileCount = static_cast<int>(level.tiles.size());
+    for (const auto &[key, faces] : makeSurfaces(level))
     {
-        const auto &faces = surfaces[tile];
-        if (faces.empty()) continue;
-        const int material = tile < level.tiles.size() ? materials[tile]
-                                                       : cutoutMaterial(static_cast<int>(tile - level.tiles.size()));
+        const auto [tile, surface] = key;
+        const int material = surfaceMaterial(tile % tileCount, tile >= tileCount, surface);
         // The engine software vertex shader handles up to 1024 triangles per draw.
         constexpr size_t quadsPerMesh = 256;
         for (size_t start = 0; start < faces.size(); start += quadsPerMesh)
@@ -317,7 +316,7 @@ void Rampage::LevelRenderer::buildSurfaces(const Level &level)
             }
             auto &mesh = surfaceMeshes.emplace_back();
             uploadMesh(renderer, mesh, positions, normals, uvs, indices);
-            objects.push_back({makeCall(mesh, material, fullBrightness, transformBuffer, 0), bounds});
+            objects.push_back({makeCall(mesh, material, -1, transformBuffer, 0), bounds});
         }
     }
 }
@@ -343,8 +342,8 @@ int Rampage::LevelRenderer::drawDoors(const Level &level, const RenderCamera &ca
         movingTransforms[drawn] = Matrix4d(Double4(along, 0), Double4(0, height, 0, 0),
                                            Double4(-normal, 0), Double4(hinge, 1));
         const auto &mesh = doorMeshes[static_cast<int>(door.type)][door.frame()];
-        const auto material = cutoutMaterials.at(level.wallTexture(x, z));
-        visible.push_back(makeCall(mesh, material, fullBrightness, movingTransformBuffer, drawn++));
+        const auto material = surfaceMaterial(level.wallTexture(x, z), true, LitSurface::TwoSided);
+        visible.push_back(makeCall(mesh, material, -1, movingTransformBuffer, drawn++));
     }
     return drawn;
 }
@@ -368,8 +367,14 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     }
     const Int2 viewer(static_cast<int>(camera.worldPoint.x * ActorSystem::Units),
                       static_cast<int>(camera.worldPoint.z * ActorSystem::Units));
+    if (lighting.update(level, viewer, {static_cast<int>(origin.x), static_cast<int>(origin.z)}))
+    {
+        for (size_t i = 0; i < lightMaps.size(); ++i)
+            if (!renderer.populateObjectTexture8Bit(lightMaps[i], lighting.maps[i]))
+                throw std::runtime_error("Could not upload Rampage scene lighting");
+    }
     int drawn = drawDoors(level, camera);
-    const auto drawSprite = [&](int id, Double3 feet, double scale = 1.0, bool mirrored = false) {
+    const auto drawSprite = [&](int id, Double3 feet, double scale = 1.0, bool mirrored = false, bool fullBright = false) {
         const Sprite &sprite = level.sprites[id];
         const double w = sprite.width * scale / 128.0, h = sprite.height * scale / 128.0;
         BoundingBox3D bounds;
@@ -378,14 +383,16 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
         if (outside) return;
         movingTransforms[drawn] = billboardTransform(feet, sprite, origin, rotation, scale);
-        auto call = makeCall(billboard, materials[level.tiles.size() + id], fullBrightness, movingTransformBuffer, drawn++);
+        const Int2 position(static_cast<int>(std::lround(feet.x * 128)), static_cast<int>(std::lround(feet.z * 128)));
+        const int shade = fullBright ? 0 : lighting.spriteShade(position);
+        auto call = makeCall(billboard, spriteMaterials[id], spriteShades[shade], movingTransformBuffer, drawn++);
         if (mirrored) call.texCoordBufferID = mirroredTexCoords;
         visible.push_back(call);
     };
     for (const auto &p : level.placements)
     {
         if (p.floorLayer || level.walls[p.y * level.width + p.x] != 0)
-            drawSprite(level.scenerySprite(p.flat), {p.x + 0.5, p.elevation, p.y + 0.5}, level.flats[p.flat].scale());
+            drawSprite(level.scenerySprite(p.flat), {p.x + 0.5, p.elevation, p.y + 0.5}, level.flats[p.flat].scale(), false, (level.flats[p.flat].flags & 8) != 0);
     }
     for (const Actor &actor : level.actors.instances)
     {
@@ -408,7 +415,7 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         const int node = level.itemFlats[18];
         const bool shield = node >= 0 && (impact.flat == node + 3 || impact.flat == node + 4);
         drawSprite(level.flats[impact.flat].firstSprite + impact.frame,
-                   feet + towardsViewer, shield ? 1.5 : 1.0, impact.mirrored);
+                   feet + towardsViewer, shield ? 1.5 : 1.0, impact.mirrored, (level.flats[impact.flat].flags & 8) != 0);
     }
     if (drawn > 0 && !renderer.populateUniformBufferMatrix4s(movingTransformBuffer, movingTransforms))
     {

@@ -325,6 +325,13 @@ void Rampage::ActorSystem::spawn(ActorType type, int x, int y)
     }
 }
 
+int Rampage::Actor::lightRadius() const
+{
+    if (animation.currentStateIndex == Explosion && !animation.isFinished())
+        return type == ActorType::Seeker && health >= info().deathThreshold ? 500 : 300;
+    return animation.currentStateIndex == Live && pose == Attack && frame == 8 ? 500 : 0;
+}
+
 Rampage::ActorView Rampage::ActorSystem::view(const Actor &actor, Int2 player) const
 {
     const auto &def = definitions[static_cast<int>(actor.type)];
@@ -766,6 +773,7 @@ void Rampage::ActorSystem::moveGroundEnemy(Level &level, Actor &actor, Int2 play
 void Rampage::ActorSystem::step(Level &level, const Camera &camera, EncounterEvents &events,
                               bool freeLook, bool triggerHeld)
 {
+    muzzleFlash = false;
     if (victoryTicks >= 0)
     {
         if (victoryTicks > 0) --victoryTicks;
@@ -1003,6 +1011,7 @@ bool Rampage::ActorSystem::fireRound(Level &level, const Camera &camera, bool fr
         return false;
     }
     if (!stats.cheats.unlimitedAmmo) ammo -= cost;
+    muzzleFlash = true;
     auto &accuracy = stats.accuracy[static_cast<size_t>(weapon.type)];
     ++accuracy.shots;
     const auto &gun = weapon.info();

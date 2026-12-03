@@ -48,6 +48,13 @@ namespace Rampage
         bool mirrored;
     };
 
+    struct LevelLight
+    {
+        Int2 position;
+        int radius; // Horizontal retail units (128 per map cell).
+        bool operator==(const LevelLight &) const = default;
+    };
+
     struct Level;
 
     struct Door : VoxelDoorAnimationInstance
@@ -82,6 +89,7 @@ namespace Rampage
         std::array<std::string, 256> sounds;
         std::vector<Sprite> sprites;
         std::vector<Placement> placements;
+        std::vector<LevelLight> lights;
         std::vector<FlatDefinition> flats;
         std::vector<int> destroyedScenery; // Cell and layer keys, independent of the order of the placements.
         static constexpr size_t MaxImpacts = 30; // Retail effect pool at DS:21bc.
@@ -107,6 +115,7 @@ namespace Rampage
         bool blocksSight(int x, int y) const;
         bool blocksActor(int x, int y, double elevation = 0.0, bool solidDiagonal = true) const;
         int scenerySprite(int flat) const;
+        int impactLightRadius(int flat) const;
         bool destroyScenery(int key);
         void addImpact(int flat, Int2 position, double elevation, bool mirror = false);
         void update(const Camera &player, double dt, EncounterEvents &events, bool freeLook = false, bool triggerHeld = false);

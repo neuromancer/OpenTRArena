@@ -274,28 +274,8 @@ bool ExeUnpacker::init(const char *filename)
 
 	const uint8_t *srcPtr = reinterpret_cast<const uint8_t*>(src.begin());
 
-	// Generate the bit trees for "duplication mode". Since the Duplication1 table has 
-	// a special case at index 11, split the insertions up for the first bit tree.
-	BitTree bitTree1, bitTree2;
-
-	for (int i = 0; i < 11; i++)
-	{
-		bitTree1.insert(Duplication1[i], i + 2);
-	}
-
-	bitTree1.insert(Duplication1[11], 13);
-
-	for (int i = 12; i < static_cast<int>(std::size(Duplication1)); i++)
-	{
-		bitTree1.insert(Duplication1[i], i + 1);
-	}
-
-	for (int i = 0; i < static_cast<int>(std::size(Duplication2)); i++)
-	{
-		bitTree2.insert(Duplication2[i], i);
-	}
-
 	// Beginning and end of compressed data in the executable.
+	if (src.getCount() < 762) return false;
 	const uint8_t *compressedStart = srcPtr + 752;
 	const uint8_t *compressedEnd = srcPtr + (src.getCount() - 8);
 
@@ -320,11 +300,39 @@ bool ExeUnpacker::init(const char *filename)
 	this->exeData.init(decompLen);
 	this->exeData.fill(0);
 
+	return decode({ compressedStart, static_cast<int>(compressedEnd - compressedStart) }, this->exeData, true) >= 0;
+}
+
+int ExeUnpacker::decode(Span<const uint8_t> src, Span<uint8_t> dst, bool encryptedLiterals)
+{
+	if (src.getCount() < 2) return -1;
+
+	// Generate the bit trees for "duplication mode". Since the Duplication1 table has
+	// a special case at index 11, split the insertions up for the first bit tree.
+	BitTree bitTree1, bitTree2;
+
+	for (int i = 0; i < 11; i++)
+	{
+		bitTree1.insert(Duplication1[i], i + 2);
+	}
+
+	bitTree1.insert(Duplication1[11], 13);
+
+	for (int i = 12; i < static_cast<int>(std::size(Duplication1)); i++)
+	{
+		bitTree1.insert(Duplication1[i], i + 1);
+	}
+
+	for (int i = 0; i < static_cast<int>(std::size(Duplication2)); i++)
+	{
+		bitTree2.insert(Duplication2[i], i);
+	}
+
 	// Current position for inserting decompressed data.
 	int decompIndex = 0;
 
 	// A 16-bit array of compressed data.
-	uint16_t bitArray = Bytes::getLE16(compressedStart);
+	uint16_t bitArray = Bytes::getLE16(src.begin());
 
 	// Offset from start of compressed data (start at 2 because of the bit array).
 	int byteIndex = 2;
@@ -334,15 +342,17 @@ bool ExeUnpacker::init(const char *filename)
 
 	// Continually read bit arrays from the compressed data and interpret each bit. 
 	// Break once a compressed byte equals 0xFF in duplication mode.
-	while (true)
+	bool truncated = false;
+	while (decompIndex < dst.getCount() && !truncated)
 	{
-		// Lambda for getting the next byte from compressed data.
-		auto getNextByte = [compressedStart, &byteIndex]()
+		auto getNextByte = [&]() -> uint8_t
 		{
-			const uint8_t byte = compressedStart[byteIndex];
-			byteIndex++;
-
-			return byte;
+			if (byteIndex >= src.getCount())
+			{
+				truncated = true;
+				return 0;
+			}
+			return src[byteIndex++];
 		};
 
 		// Lambda for getting the next bit in the theoretical bit stream.
@@ -466,10 +476,11 @@ bool ExeUnpacker::init(const char *filename)
 
 			// Finally, duplicate the decompressed data using the calculated offset and size.
 			const int duplicateBegin = decompIndex - offset;
-			const int duplicateEnd = duplicateBegin + copyCount;
+			if (offset == 0 || duplicateBegin < 0) return -1;
+			const int duplicateEnd = duplicateBegin + std::min<int>(copyCount, dst.getCount() - decompIndex);
 			for (int i = duplicateBegin; i < duplicateEnd; i++, decompIndex++)
 			{
-				this->exeData[decompIndex] = this->exeData[i];
+				dst[decompIndex] = dst[i];
 			}
 		}
 		else
@@ -489,15 +500,15 @@ bool ExeUnpacker::init(const char *filename)
 			};
 
 			// Decrypt the byte.
-			const uint8_t decryptedByte = decrypt(encryptedByte, bitsRead);
+			const uint8_t decryptedByte = encryptedLiterals ? decrypt(encryptedByte, bitsRead) : encryptedByte;
 
 			// Append the decrypted byte onto the decompressed data.
-			this->exeData[decompIndex] = decryptedByte;
+			dst[decompIndex] = decryptedByte;
 			decompIndex++;
 		}
 	}
 
-	return true;
+	return truncated ? -1 : decompIndex;
 }
 
 Span<const uint8_t> ExeUnpacker::getData() const

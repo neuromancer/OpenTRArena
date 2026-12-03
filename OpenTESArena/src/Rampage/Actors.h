@@ -70,6 +70,7 @@ namespace Rampage
 
         const EnemyInfo &info() const { return Enemies[static_cast<size_t>(type)]; }
         int maxHealth() const { return info().health; }
+        int lightRadius() const;
     };
 
     struct ActorView
@@ -172,6 +173,7 @@ namespace Rampage
         Defeated defeated;
         PlayerStats stats;
         uint64_t ticks = 0;
+        bool muzzleFlash = false;
         EquippedWeapon weapon;
         int combatMusic = 0;
         int difficulty = 1, victoryTicks = -1;

@@ -1333,6 +1333,35 @@ namespace
         cross(98, 60, 0, 1);
     }
 
+    void checkLighting(Game &game, Display &display, const std::vector<uint32_t> &opening)
+    {
+        auto &level = *game.level;
+        if (level.lights.size() != 36 || level.lights.front() != LevelLight{{3904, 576}, 320})
+            throw std::runtime_error("Incorrect Ground Level fixtures");
+
+        Level empty;
+        empty.width = empty.height = 100;
+        SceneLighting light;
+        const Int2 player(64 * 128, 64 * 128);
+        light.update(empty, player, {64, 64});
+        const auto row = [&](LitSurface surface, int cells) {
+            const int size = light.mapSize(surface);
+            return light.maps[static_cast<int>(surface)][cells * (size / light.Extent) * size];
+        };
+        if (row(LitSurface::North, 3) != 0 || row(LitSurface::South, 3) != 8 ||
+            row(LitSurface::Horizontal, 6) != 5 || row(LitSurface::Horizontal, 9) != 13 ||
+            light.spriteShade(player + Int2(0, 6 * 128)) != 6)
+            throw std::runtime_error("Incorrect retail shadow or light falloff across the floating origin");
+
+        level.actors.muzzleFlash = true;
+        const auto flash = captureView(display, game);
+        level.actors.muzzleFlash = false;
+        if (std::equal(flash.begin() + 70 * ScreenWidth, flash.begin() + 120 * ScreenWidth, opening.begin() + 70 * ScreenWidth) ||
+            !std::equal(flash.begin() + 155 * ScreenWidth, flash.end(), opening.begin() + 155 * ScreenWidth) ||
+            captureView(display, game) != opening)
+            throw std::runtime_error("Muzzle lighting did not brighten the room for one frame or changed the HUD");
+    }
+
     void checkScenery(Game &game, Display &display, const fs::path &directory)
     {
         auto &level = *game.level;
@@ -2095,6 +2124,7 @@ namespace
             throw std::runtime_error("Opening HUD lacks the retail health, armor or map marker");
         }
 
+        checkLighting(game, display, opening);
         if (vulkan)
         {
             display.mouseLook(game.camera, Int2(35, 0));

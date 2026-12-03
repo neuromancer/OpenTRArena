@@ -1189,6 +1189,19 @@ namespace
 		}
 	};
 
+	// Same indexed X/Z light map as LightMap.glsl. Coordinates wrap at 128 world units.
+	int SampleLightMap(const FragmentShaderTexture &map, double x, double z, int parity)
+	{
+		const double gx = x * (map.width / 128.0), gz = z * (map.height / 128.0);
+		const int ix = static_cast<int>(std::floor(gx)), iz = static_cast<int>(std::floor(gz));
+		const int left = ix & map.widthMinusOne, right = (ix + 1) & map.widthMinusOne;
+		const int top = (iz & map.heightMinusOne) * map.width, bottom = ((iz + 1) & map.heightMinusOne) * map.width;
+		const double fx = gx - ix, fz = gz - iz;
+		const double a = std::lerp(double(map.texels[top + left]), double(map.texels[top + right]), fx);
+		const double b = std::lerp(double(map.texels[bottom + left]), double(map.texels[bottom + right]), fx);
+		return static_cast<int>(std::lerp(a, b, fz) + 0.5 * parity);
+	}
+
 	struct FragmentShaderPalette
 	{
 		const uint32_t *colors;
@@ -2648,7 +2661,8 @@ namespace
 		shaderTexture0.init(texture0.texels8Bit, texture0.width, texture0.height);
 
 		FragmentShaderTexture shaderTexture1;
-		if constexpr (requiresTwoTextures)
+		constexpr bool supportsLightMap = (fragmentShaderType == FragmentShaderType::Opaque) || (fragmentShaderType == FragmentShaderType::AlphaTested);
+		if (requiresTwoTextures || (supportsLightMap && textureID1 >= 0))
 		{
 			const SoftwareObjectTexture &texture1 = g_objectTextures->get(textureID1);
 			shaderTexture1.init(texture1.texels8Bit, texture1.width, texture1.height);
@@ -3449,6 +3463,18 @@ namespace
 								if (shouldDither[i])
 								{
 									lightLevel[i] = std::min(lightLevel[i] + 1, shaderLighting.lastLightLevel);
+								}
+							}
+						}
+
+						if constexpr (supportsLightMap)
+						{
+							if (shaderTexture1.width > 1)
+							{
+								for (int i = 0; i < TYPICAL_LOOP_UNROLL; ++i)
+								{
+									const int parity = (frameBufferPixelX[i] ^ frameBufferPixelY[yUnrollIndex]) & 1;
+									lightLevel[i] = SampleLightMap(shaderTexture1, shaderWorldSpacePointX[i], shaderWorldSpacePointZ[i], parity);
 								}
 							}
 						}
