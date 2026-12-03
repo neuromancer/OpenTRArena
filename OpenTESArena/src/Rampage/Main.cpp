@@ -154,7 +154,7 @@ namespace
         const bool unlockCheatsAtLaunch;
         uint64_t levelGeneration = 0;
         Screen screen = Screen::MainMenu, returnFromSetup = Screen::MainMenu, returnFromSlots = Screen::MainMenu;
-        bool running = true, freeLook = false;
+        bool running = true, freeLook = false, showCrosshair = false;
         std::optional<int> startFloor;
         std::string message;
 
@@ -619,6 +619,10 @@ namespace
             {
                 hud.showTarget = !hud.showTarget;
             }
+            else if (screen == Screen::Level && k == SDLK_i)
+            {
+                showCrosshair = !showCrosshair;
+            }
             else if (screen == Screen::Level && k >= SDLK_F1 && k <= SDLK_F8)
             {
                 auto &actors = level->actors;
@@ -716,7 +720,7 @@ namespace
         Options options;
         bool modernInterface;
 
-        Display(bool modern, bool checking)
+        Display(bool modern, bool checking, RenderWindowMode windowMode = RenderWindowMode::Window)
         {
             const fs::path root = Platform::getBasePath();
             options.setGraphics_ScreenWidth(960);
@@ -749,7 +753,8 @@ namespace
 #endif
             const int w = checking ? ScreenWidth : options.getGraphics_ScreenWidth();
             const int h = checking ? ScreenHeight : options.getGraphics_ScreenHeight();
-            if (!window.init(w, h, RenderWindowMode::Window, vulkan ? SDL_WINDOW_VULKAN : 0, 0, true))
+            const uint32_t flags = SDL_WINDOW_RESIZABLE | (vulkan ? SDL_WINDOW_VULKAN : 0);
+            if (!window.init(w, h, windowMode, flags, 0, true))
             {
                 throw std::runtime_error(std::string("Could not open the game window: ") + SDL_GetError());
             }
@@ -782,6 +787,12 @@ namespace
             menuTexture.init(menuID, renderer);
         }
 
+        void toggleFullscreen()
+        {
+            const bool fullscreen = (SDL_GetWindowFlags(window.window) & SDL_WINDOW_FULLSCREEN) != 0;
+            window.setMode(fullscreen ? RenderWindowMode::Window : RenderWindowMode::BorderlessFullscreen);
+        }
+
         void draw(Game &game, const ScopedUiTextureRef *notice = nullptr)
         {
             RenderElement2D noticeElement;
@@ -809,7 +820,8 @@ namespace
                 const Camera &c = game.camera;
                 camera.init(Double3(c.x, c.elevation + 0.5, c.y), 90.0 - MathUtils::radToDeg(c.angle),
                             MathUtils::radToDeg(c.pitch), options.getGraphics_VerticalFOV(), window.getSceneViewAspectRatio(), 1.0);
-                scene->draw(*game.level, camera, c.angle, makeUi(hud->draw(*game.level, c, game.hud, window)));
+                const bool showCrosshair = game.showCrosshair && game.screen == Screen::Level;
+                scene->draw(*game.level, camera, c.angle, makeUi(hud->draw(*game.level, c, game.hud, window, showCrosshair)));
                 return;
             }
 
@@ -1002,9 +1014,9 @@ namespace
         }
     };
 
-    void play(Game &game, bool modern)
+    void play(Game &game, bool modern, RenderWindowMode windowMode)
     {
-        Display display(modern, false);
+        Display display(modern, false, windowMode);
         game.freeLook = display.modernInterface;
         game.music.load(display.options.getAudio_MusicVolume());
         game.sound.load(display.options.getAudio_SoundVolume());
@@ -1053,13 +1065,18 @@ namespace
                     auto key = e.key.keysym.sym;
                     const bool down = e.type == SDL_KEYDOWN;
                     const auto scan = e.key.keysym.scancode != SDL_SCANCODE_UNKNOWN ? e.key.keysym.scancode : SDL_GetScancodeFromKey(key);
-                    if (focused && down && key == SDLK_s && (e.key.keysym.mod & (KMOD_GUI | KMOD_CTRL)))
+                    if (focused && down && (e.key.keysym.mod & (KMOD_GUI | KMOD_CTRL)) &&
+                        (key == SDLK_s || key == SDLK_RETURN || key == SDLK_KP_ENTER))
                     {
-                        if (!e.key.repeat && screenshotKey == SDL_SCANCODE_UNKNOWN)
+                        if (!e.key.repeat)
                         {
-                            screenshotKey = scan;
                             if (wasPlaying && (e.key.keysym.mod & KMOD_CTRL)) input.cancelCtrlFire();
-                            display.takeScreenshot(game);
+                            if (key != SDLK_s) display.toggleFullscreen();
+                            else if (screenshotKey == SDL_SCANCODE_UNKNOWN)
+                            {
+                                screenshotKey = scan;
+                                display.takeScreenshot(game);
+                            }
                         }
                         continue;
                     }
@@ -1078,6 +1095,10 @@ namespace
                 else if (e.type == SDL_MOUSEWHEEL && game.screen == Screen::Slots)
                 {
                     game.saveMenu.scroll(e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? e.wheel.y : -e.wheel.y);
+                }
+                else if (e.type == SDL_RENDER_TARGETS_RESET)
+                {
+                    display.renderer.handleRenderTargetsReset();
                 }
                 else if (e.type == SDL_WINDOWEVENT)
                 {
@@ -2145,6 +2166,20 @@ namespace
             throw std::runtime_error("Opening HUD lacks the retail health, armor or map marker");
         }
 
+        game.key(SDLK_i);
+        const auto withCrosshair = captureView(display, game);
+        game.key(SDLK_i);
+        int marks = 0;
+        for (int i = 0; i < ScreenWidth * ScreenHeight; ++i)
+        {
+            if (withCrosshair[i] == opening[i]) continue;
+            if (std::abs(i % ScreenWidth - ScreenWidth / 2) > 4 || std::abs(i / ScreenWidth - ScreenHeight / 2) > 4)
+                throw std::runtime_error("Crosshair drew outside the center of the view");
+            ++marks;
+        }
+        if (marks == 0 || captureView(display, game) != opening)
+            throw std::runtime_error("I did not toggle the crosshair on and off");
+
         checkLighting(game, display, opening);
         if (vulkan)
         {
@@ -2322,7 +2357,8 @@ int main(int argc, char **argv)
         fs::path path, saves;
         std::optional<int> startFloor;
         bool check = false, modern = false, unlockCheats = false;
-        constexpr char Usage[] = "Usage: rampage [--modern] [--cheats] [--check] [--saves-dir DIR] [@N] [full-CD directory]";
+        auto windowMode = RenderWindowMode::Window;
+        constexpr char Usage[] = "Usage: rampage [--modern] [--fullscreen] [--cheats] [--check] [--saves-dir DIR] [@N] [full-CD directory]";
         for (int i = 1; i < argc; ++i)
         {
             const std::string_view arg(argv[i]);
@@ -2333,6 +2369,10 @@ int main(int argc, char **argv)
             else if (arg == "--modern")
             {
                 modern = true;
+            }
+            else if (arg == "--fullscreen")
+            {
+                windowMode = RenderWindowMode::BorderlessFullscreen;
             }
             else if (arg == "--cheats")
             {
@@ -2348,6 +2388,7 @@ int main(int argc, char **argv)
             {
                 std::cout << Usage << "\n"
                              "  --modern   Use Vulkan and capture the mouse for free look in the level.\n"
+                             "  --fullscreen   Start in borderless fullscreen at the desktop resolution.\n"
                              "  --cheats   Unlock the Ctrl+1 through Ctrl+5 shortcuts in new and loaded games.\n"
                              "  --check    Verify the retail menu, gameplay, saves and audio, then exit.\n"
                              "  @N         Start a new game on retail floor N (1 through 32).\n"
@@ -2406,7 +2447,7 @@ int main(int argc, char **argv)
         else
         {
             game->startFloor = startFloor;
-            play(*game, modern);
+            play(*game, modern, windowMode);
         }
         SDL_Quit();
         return EXIT_SUCCESS;

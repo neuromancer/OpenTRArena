@@ -331,3 +331,33 @@ ObjectTextureID RendererUtils::allocDitherTexture(DitheringMode ditheringMode, R
 	renderer.unlockObjectTexture(textureID);
 	return textureID;
 }
+
+UiTextureID RendererUtils::allocReticleTexture(Renderer &renderer)
+{
+	constexpr int size = 7, middle = size / 2;
+	const UiTextureID textureID = renderer.createUiTexture(size, size);
+	if (textureID < 0)
+	{
+		DebugCrash("Couldn't create reticle texture.");
+	}
+
+	LockedTexture lockedTexture = renderer.lockUiTexture(textureID);
+	if (!lockedTexture.isValid())
+	{
+		DebugCrash("Couldn't lock reticle texture.");
+	}
+
+	Span2D<uint32_t> texels = lockedTexture.getTexels32();
+	texels.fill(0);
+	constexpr uint32_t color = Color(255, 255, 255, 160).toRGBA();
+	for (int i = 0; i < middle - 1; ++i)
+	{
+		texels.set(i, middle, color);
+		texels.set(size - 1 - i, middle, color);
+		texels.set(middle, i, color);
+		texels.set(middle, size - 1 - i, color);
+	}
+
+	renderer.unlockUiTexture(textureID);
+	return textureID;
+}

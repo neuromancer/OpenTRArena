@@ -29,7 +29,7 @@ namespace Rampage
       public:
         GameplayHud(Renderer &renderer, const Level &level);
         Span<const RenderElement2D> draw(const Level &level, const Camera &camera, const HudState &state,
-                                         const Window &window);
+                                         const Window &window, bool showCrosshair);
 
       private:
         struct Picture
@@ -61,7 +61,7 @@ namespace Rampage
         std::array<WeaponArt, Weapons.size()> weaponArt;
         Picture targetFrame;
         std::array<std::vector<Picture>, Enemies.size()> portraits;
-        ScopedUiTextureRef readouts, vitals, scanner, fullMap, hitFlash;
+        ScopedUiTextureRef readouts, vitals, scanner, fullMap, hitFlash, crosshair;
         std::array<uint8_t, 256> flatColors{};
         std::optional<std::array<int, 7>> lastReadouts;
         PlayerStats::Ammo lastAmmo = PlayerStats::Bullets;

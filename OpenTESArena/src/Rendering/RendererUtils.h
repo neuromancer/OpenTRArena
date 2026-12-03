@@ -89,4 +89,5 @@ namespace RendererUtils
 	Matrix4f matrix4DoubleToFloat(const Matrix4d &matrix);
 
 	ObjectTextureID allocDitherTexture(DitheringMode ditheringMode, Renderer &renderer);
+	UiTextureID allocReticleTexture(Renderer &renderer);
 }

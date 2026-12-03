@@ -13,7 +13,9 @@ mouselook. To select a specific installation, pass its path.
     ./rampage --modern "/path/to/retail-game"
     .\rampage.exe --modern "D:\Games\Rampage"
 
-Choose New Game to play. Esc opens Setup, where you can save or load.
+Add --fullscreen to start in fullscreen, or press Cmd+Enter or Ctrl+Enter
+to toggle it. Choose New Game to play. Press I to toggle the aiming crosshair.
+Esc opens Setup, where you can save or load.
 The Linux build targets Ubuntu 24.04 x86-64 or a compatible desktop system.
 Modern mode uses the system graphics driver on Windows and Linux and the
 bundled MoltenVK runtime on macOS.

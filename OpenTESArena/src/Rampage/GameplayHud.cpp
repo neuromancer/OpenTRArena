@@ -7,6 +7,7 @@
 
 #include "../Assets/CFAFile.h"
 #include "../Assets/IMGFile.h"
+#include "../Rendering/RendererUtils.h"
 #include "../Rendering/Window.h"
 #include "../UI/TextRenderUtils.h"
 #include "components/vfs/manager.hpp"
@@ -176,6 +177,7 @@ Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level) : rend
     readouts = makeTexture(renderer, ScreenWidth, 60);
     vitals = makeTexture(renderer, 32, ScreenHeight - VitalsY);
     scanner = makeTexture(renderer, ScreenWidth - ScannerX, ScreenHeight - ScannerY);
+    crosshair.init(RendererUtils::allocReticleTexture(renderer), renderer);
     // Retail 08a3 writes palette index four to odd checkerboard pixels after drawing the HUD.
     hitFlash = makeTexture(renderer, ScreenWidth, ScreenHeight);
     auto flashPixels = clearTexture(hitFlash);
@@ -300,7 +302,7 @@ void Rampage::GameplayHud::drawMap(Span2D<uint32_t> pixels, const Level &level, 
 }
 
 Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const Camera &camera, const HudState &state,
-                                                       const Window &window)
+                                                       const Window &window, bool showCrosshair)
 {
     const ActorSystem &actors = level.actors;
     const auto &pal = level.palette;
@@ -380,6 +382,11 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
     const auto &clip = pose == EquippedWeapon::Raising || pose == EquippedWeapon::Lowering ? art.raise :
                        (pose == EquippedWeapon::Reloading ? art.reload : art.muzzle);
     add(clip[frame.textureAsset.index], gunAt, 0, bottom);
+    if (showCrosshair)
+    {
+        const Rect scaled = window.originalToNative(Rect(0, 0, crosshair.getWidth(), crosshair.getHeight()));
+        elements.emplace_back(crosshair.get(), Rect(size / 2, scaled.width, scaled.height));
+    }
 
     ScannerView view{std::nullopt, -1, 0};
     if (state.showTarget && state.target >= 0)
