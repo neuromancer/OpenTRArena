@@ -292,6 +292,7 @@ namespace
             if (startFloor) initial.accessThrough = *startFloor - 1;
             level = loadLevel(startFloor, initial);
             defeatedOnFloor.clear();
+            destroyedOnFloor.clear();
             touchingStair = false;
             // Retail heading 0x80 has a positive X and zero Y forward component.
             camera = {level->startX, level->startY, 0.0};
@@ -399,7 +400,7 @@ namespace
             {
                 hud.bobPhase = static_cast<int>((hud.bobPhase + level->actors.ticks - before) % 16);
             }
-            const int target = level->actors.aimedActor(*level, camera, freeLook);
+            const int target = level->actors.aim(*level, camera, freeLook).actor;
             if (target >= 0 && target != hud.target)
             {
                 events.sounds.push_back(23);
@@ -429,7 +430,11 @@ namespace
                 try
                 {
                     Level next = loadLevel(destination, level->actors.stats, defeatedOnFloor[destination]);
+                    if (const auto it = destroyedOnFloor.find(destination); it != destroyedOnFloor.end())
+                        for (const int key : it->second)
+                            if (!next.destroyScenery(key)) throw std::runtime_error("Invalid destroyed scenery on destination floor");
                     defeatedOnFloor[level->number] = level->actors.defeated;
+                    destroyedOnFloor[level->number] = level->destroyedScenery;
                     next.actors.weapon = level->actors.weapon;
                     next.actors.difficulty = difficulty;
                     level = std::move(next);
@@ -1328,6 +1333,92 @@ namespace
         cross(98, 60, 0, 1);
     }
 
+    void checkScenery(Game &game, Display &display, const fs::path &directory)
+    {
+        auto &level = *game.level;
+        auto &actors = level.actors;
+        if (level.flats.at(6).frameCount != 28 || level.flats.at(55).frameCount != 14)
+            throw std::runtime_error("Incorrect security camera or fountain frame count");
+        actors.ticks = 0;
+        game.camera = {36.5, 28.5, 0};
+        const auto fountain = captureView(display, game);
+        ++actors.ticks;
+        if (fountain == captureView(display, game)) throw std::runtime_error("Ground Level fountain did not animate");
+        actors.ticks = 0;
+        const auto shoot = [&](uint32_t seed, bool freeLook) {
+            actors.random.srand(seed);
+            actors.weapon.animation.setStateIndex(EquippedWeapon::Ready);
+            EncounterEvents events;
+            actors.fire(level, game.camera, freeLook, events);
+            return events.sounds;
+        };
+        const auto debris = [&](int flat) { return !level.impacts.empty() && level.impacts.back().flat == flat; };
+        // A 20-point Beretta hit leaves the sofa intact. A single 45-point hit breaks it.
+        game.camera = {39.5, 8.5, 0};
+        const int sofa = 8 * level.width + 41;
+        for (int i = 0; i < 3; ++i) shoot(31, false);
+        if (level.walls[sofa] != 0x8003 || shoot(19, false) != std::vector<int>{0, 0} ||
+            level.walls[sofa] != 0x8004 || !debris(5))
+            throw std::runtime_error("Incorrect single-shot threshold or sofa wreckage");
+        game.camera = {62.5, 35.5, std::numbers::pi};
+        if (shoot(29, false) != std::vector<int>{29, 0} || !debris(2))
+            throw std::runtime_error("Incorrect stereo destruction sound or debris");
+        game.camera = {61.5, 5.5, std::numbers::pi / 2};
+        if (actors.aim(level, game.camera, true).scenery >= 0)
+            throw std::runtime_error("A level shot selected the ceiling-mounted camera");
+        game.camera.pitch = std::atan2(0.9 + 6.5 / 128.0 - 0.5, 2.0);
+        const int cameraCell = 7 * level.width + 61;
+        if (shoot(31, true) != std::vector<int>{28, 0} || level.walls[cameraCell] != 0x8007 ||
+            !debris(8) || level.impacts.back().elevation != 0.9)
+            throw std::runtime_error("Incorrect security camera height, wreckage or sound");
+        game.updateLevel(2 * ActorSystem::Tick);
+        const auto checkpoint = directory / "scenery-checkpoint";
+        const auto view = captureView(display, game);
+        saveGame(directory, checkpoint, "Broken camera", game);
+        static_cast<GameSession &>(game) = loadGame(checkpoint);
+        game.enterLevel();
+        if (game.level->destroyedScenery.size() != 3 || game.level->impacts.empty() ||
+            game.level->impacts.back().flat != 8 || game.level->impacts.back().frame != 2 || captureView(display, game) != view)
+            throw std::runtime_error("Saving during destruction lost the wreckage or animation");
+        const auto cross = [&]() {
+            game.camera = {97.8, 60.5, 0};
+            game.movePlayer(0, 0);
+            game.movePlayer(0.12, 0);
+        };
+        cross();
+        if (game.level->number != 2) throw std::runtime_error("Could not leave the Ground Level");
+        saveGame(directory, checkpoint, "Upstairs", game);
+        static_cast<GameSession &>(game) = loadGame(checkpoint);
+        game.enterLevel();
+        cross();
+        if (game.level->number != 1 || game.level->walls[cameraCell] != 0x8007 || game.level->walls[sofa] != 0x8004)
+            throw std::runtime_error("Returning to the Ground Level restored destroyed scenery");
+        auto &ground = *game.level;
+        auto &combat = ground.actors;
+        game.camera = {19.5, 36.5, std::numbers::pi};
+        for (int grenade = 0; grenade < 3; ++grenade)
+        {
+            combat.instances.clear();
+            combat.defeated.reset();
+            combat.spawn(ActorType::Seeker, 17, 36);
+            combat.spawn(ActorType::Seeker, 17, 36);
+            for (auto &enemy : combat.instances) enemy.active = true;
+            combat.instances[1].position.y += 30;
+            combat.weapon = EquippedWeapon(WeaponType::M30);
+            combat.weapon.animation.setStateIndex(EquippedWeapon::Ready);
+            combat.stats.grenade = grenade;
+            combat.random.srand(17);
+            const int low = 50 + 25 * grenade;
+            const int damage = low + ArenaRandom(17).next(low + 1) - Enemies[1].resistance;
+            EncounterEvents events;
+            combat.fire(ground, game.camera, false, events);
+            if (combat.instances[0].health != Enemies[1].health - damage || combat.instances[1].health != Enemies[1].health ||
+                ground.impacts.empty() || ground.impacts.back().flat != ground.itemFlats[49] + grenade)
+                throw std::runtime_error("Incorrect M-30 damage, nearby target or explosion");
+        }
+        game.newGame();
+    }
+
     void checkSavedGames(Game &game, Display &display, const fs::path &directory)
     {
         const auto crossStair = [&]() {
@@ -1896,7 +1987,7 @@ namespace
                     return p.floorLayer && p.x == cell.x && p.y == cell.y;
                 });
                 if (prop == level.placements.end() || prop->elevation != (floor == 5 ? 0.38 : 0.0) ||
-                    (floor == 9 && (level.blocksSight(cell.x, cell.y) || prop->sprite != level.itemFlats[static_cast<int>(Pickup::MedPack)] ||
+                    (floor == 9 && (level.blocksSight(cell.x, cell.y) || prop->flat != level.itemFlats[static_cast<int>(Pickup::MedPack)] ||
                                     level.pickupAt(cell.y * level.width + cell.x) != Pickup::None)))
                     throw std::runtime_error("Incorrect floor-layer object on floor " + std::to_string(floor));
             }
@@ -2049,6 +2140,7 @@ namespace
         checkDoor(game, display, {14, 34}, ArenaDoorType::Sliding);
         checkLevelInteractions(game, display);
         checkSavedGames(game, display, saves);
+        checkScenery(game, display, saves);
         checkFloorTwoEquipment(game, display, saves);
         checkAutofire(game);
         checkCheats(display, saves);

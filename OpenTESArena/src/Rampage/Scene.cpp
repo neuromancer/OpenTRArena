@@ -65,7 +65,7 @@ std::optional<int> Rampage::Level::openDoorAt(int x, int y)
     if (!contains(x, y) || it == doors.end() || it->second.stateType != VoxelDoorAnimationStateType::Closed)
         return std::nullopt;
     auto &door = it->second;
-    // Retail starts at frame one. Movement and sight can pass immediately.
+    // Retail starts at frame one and immediately allows movement.
     door.setStateType(VoxelDoorAnimationStateType::Opening);
     door.update(ActorSystem::Tick);
     ++wallRevision;
@@ -106,6 +106,13 @@ void Rampage::Level::update(const Camera &player, double dt, EncounterEvents &ev
     while (elapsed >= ActorSystem::Tick && actors.stats.health > 0)
     {
         elapsed -= ActorSystem::Tick;
+        // 086d plays the M-30 detonation on the update after its impact appears.
+        const int grenade = itemFlats[49];
+        if (grenade >= 0 && std::any_of(impacts.begin(), impacts.end(), [grenade](const Impact &impact) {
+            return impact.frame == 0 && impact.flat >= grenade && impact.flat < grenade + 3;
+        })) events.sounds.push_back(9);
+        for (auto &impact : impacts) ++impact.frame;
+        std::erase_if(impacts, [&](const Impact &impact) { return impact.frame >= flats[impact.flat].frameCount; });
         for (auto &[index, door] : doors)
         {
             if (door.stateType == State::Closed) continue;

@@ -166,36 +166,40 @@ namespace
         }
     }
 
-    Rampage::Sprite readSprite(const std::string &name)
+    Rampage::Sprite copySprite(int width, int height, const uint8_t *pixels)
     {
-        const auto copy = [](int width, int height, const uint8_t *pixels) -> Rampage::Sprite {
-            return {width, height, std::vector<uint8_t>(pixels, pixels + width * height)};
+        return {width, height, std::vector<uint8_t>(pixels, pixels + width * height)};
+    }
+
+    void readFlat(Rampage::Level &level, int index, const std::vector<std::string> &names)
+    {
+        auto &flat = level.flats.at(index);
+        if (flat.frameCount > 0) return;
+        const auto &name = names[index];
+        flat.firstSprite = static_cast<int>(level.sprites.size());
+        const auto animation = [&](auto &file) {
+            if (file.init(name.c_str()))
+                for (int i = 0; i < file.getImageCount(); ++i)
+                    level.sprites.push_back(copySprite(file.getWidth(), file.getHeight(), file.getPixels(i)));
         };
         if (name.ends_with(".IMG"))
         {
             IMGFile img;
             if (img.init(name.c_str()))
-            {
-                return copy(img.getWidth(), img.getHeight(), img.getPixels());
-            }
+                level.sprites.push_back(copySprite(img.getWidth(), img.getHeight(), img.getPixels()));
         }
         else if (name.ends_with(".CFA"))
         {
             CFAFile cfa;
-            if (cfa.init(name.c_str()))
-            {
-                return copy(cfa.getWidth(), cfa.getHeight(), cfa.getPixels(0));
-            }
+            animation(cfa);
         }
         else if (name.ends_with(".DFA"))
         {
             DFAFile dfa;
-            if (dfa.init(name.c_str()))
-            {
-                return copy(dfa.getWidth(), dfa.getHeight(), dfa.getPixels(0));
-            }
+            animation(dfa);
         }
-        throw std::runtime_error("Cannot decode sprite " + name);
+        flat.frameCount = static_cast<int>(level.sprites.size()) - flat.firstSprite;
+        if (flat.frameCount == 0) throw std::runtime_error("Cannot decode sprite " + name);
     }
 
     int readActorAnimation(Rampage::Level &level, Rampage::ActorArt &def, const std::string &name,
@@ -218,8 +222,7 @@ namespace
             {
                 throw std::runtime_error("Too many actor keyframes in " + name);
             }
-            const uint8_t *pixels = cfa.getPixels(frame);
-            level.sprites.push_back({w, h, std::vector<uint8_t>(pixels, pixels + w * h)});
+            level.sprites.push_back(copySprite(w, h, cfa.getPixels(frame)));
         }
         return state;
     }
@@ -241,7 +244,6 @@ namespace
         std::istringstream lines(text);
         std::string line, section;
         std::vector<std::string> flatNames;
-        std::vector<int> flatOffsets;
         Rampage::Tile scratch{};
         auto &itemFlats = level.itemFlats;
         itemFlats.fill(-1);
@@ -299,16 +301,22 @@ namespace
             else if (section == "@FLATS")
             {
                 flatNames.emplace_back(word.front() == '-' ? word.substr(1) : word);
-                int flags = 0, yOffset = 0;
+                auto &flat = level.flats.emplace_back();
+                int yOffset = 0;
                 for (std::string modifier; tokens >> modifier && modifier.front() != '#';)
                 {
-                    if (modifier.starts_with("F:") || modifier.starts_with("f:"))
-                        std::istringstream(modifier.substr(2)) >> flags;
-                    else if (modifier.starts_with("Y:") || modifier.starts_with("y:"))
-                        std::istringstream(modifier.substr(2)) >> yOffset;
+                    if (modifier.size() < 3 || modifier[1] != ':') continue;
+                    std::istringstream value(modifier.substr(2));
+                    switch (std::toupper(static_cast<unsigned char>(modifier.front())))
+                    {
+                    case 'F': value >> flat.flags; break;
+                    case 'Y': value >> yOffset; break;
+                    case 'H': value >> flat.threshold; break;
+                    case 'N': value >> flat.debris; break;
+                    case 'S': value >> flat.sound; break;
+                    }
                 }
-                level.solidFlats.push_back((flags & 1) != 0);
-                flatOffsets.push_back(((flags & 0x20) ? level.ceilingUnits : 0) - yOffset);
+                flat.elevation = ((flat.flags & 0x20 ? level.ceilingUnits : 0) - yOffset) / 100.0;
             }
             else if (section == "@SOUND")
             {
@@ -324,7 +332,6 @@ namespace
             throw std::runtime_error("No ceiling texture in " + level.info);
         }
 
-        level.sprites.resize(flatNames.size());
         const int accessCard = itemFlats[static_cast<int>(Rampage::Pickup::AccessCard)];
         if (level.number <= level.actors.stats.accessThrough && accessCard >= 0)
         {
@@ -367,6 +374,11 @@ namespace
                 readActorAnimation(level, def, flatNames.at(itemFlats[50]), "Debris", false, 0, -1, type);
             }
             if (humanoid || node) action(def, flat + (node ? 1 : 5));
+            if (node)
+            {
+                readFlat(level, flat + 3, flatNames);
+                readFlat(level, flat + 4, flatNames);
+            }
             def.animation.populateLinearizedIndices();
             if (infiltrator)
             {
@@ -376,16 +388,24 @@ namespace
                 art.animation.populateLinearizedIndices();
             }
             const int ammo = Rampage::Enemies[type].ammoDrop;
-            if (ammo && itemFlats[ammo] >= 0 && level.sprites[itemFlats[ammo]].pixels.empty())
-                level.sprites[itemFlats[ammo]] = readSprite(flatNames.at(itemFlats[ammo]));
+            if (ammo && itemFlats[ammo] >= 0) readFlat(level, itemFlats[ammo], flatNames);
         }
+        // The three variations of sparks, automatic fire and M-30 impacts are consecutive INF entries.
+        for (const int item : {40, 41, 49})
+            if (itemFlats[item] >= 0)
+                for (int i = 0; i < 3; ++i) readFlat(level, itemFlats[item] + i, flatNames);
         const int tileCount = static_cast<int>(level.tiles.size());
         const auto place = [&](int x, int y, int index, double base, bool floorLayer) {
             if (index >= static_cast<int>(flatNames.size()))
                 throw std::runtime_error("MIF flat index outside " + level.info);
-            level.placements.push_back({x, y, index, base + flatOffsets[index] / 100.0, floorLayer});
-            auto &sprite = level.sprites[index];
-            if (sprite.pixels.empty()) sprite = readSprite(flatNames[index]);
+            readFlat(level, index, flatNames);
+            const auto &flat = level.flats[index];
+            level.placements.push_back({x, y, index, base + flat.elevation, floorLayer});
+            if (flat.threshold > 0)
+            {
+                readFlat(level, index + 1, flatNames);
+                if (flat.debris > 0) readFlat(level, flat.debris, flatNames);
+            }
         };
         for (int y = 0; y < level.height; ++y)
         {
@@ -490,6 +510,14 @@ int Rampage::Level::wallTexture(int x, int y) const
     }
 }
 
+std::array<Double2, 2> Rampage::Level::edgeEndpoints(int x, int y, int direction)
+{
+    // DS:9742 stores the endpoints in north, east, south, west order.
+    constexpr Double2 corners[] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    const Double2 origin(x, y);
+    return {origin + corners[direction], origin + corners[(direction + 1) & 3]};
+}
+
 std::array<Double2, 2> Rampage::Level::diagonalEndpoints(int x, int y) const
 {
     // Both retail orientations (ceb1, d318) use the same textured edges as Arena's meshes.
@@ -552,9 +580,8 @@ bool Rampage::Level::crossesDiagonal(Double2 start, Double2 end) const
     return false;
 }
 
-Rampage::RaisedPlatform Rampage::Level::platform(int x, int y) const
+Rampage::RaisedPlatform Rampage::Level::platform(uint16_t word) const
 {
-    const uint16_t word = walls[y * width + x];
     // Retail cedd uses the same raised-box fields as Arena. Default ceiling height is 100 units.
     constexpr int heights[] = {0, 12, 25, 37, 50, 62, 75, 87};
     constexpr int depths[] = {6, 13, 19, 25, 31, 38, 44, 50, 56, 63, 69, 75, 81, 88, 94, 100};
@@ -608,13 +635,27 @@ bool Rampage::Level::blocksSight(int x, int y) const
 {
     if (!contains(x, y)) return true;
     const int cell = y * width + x;
-    const int flat = (floors[cell] & 0xFF) - 1;
-    if (flat < 0) return blocksActor(x, y);
-    // Retail 1cde checks the FLOR flat first, even on a diagonal. After the solid flag,
-    // it uses the flat index as the type for the remaining door and box checks.
-    if (solidFlats.at(flat)) return true;
-    const uint16_t word = walls[cell];
-    int type = flat;
+    uint16_t word = walls[cell];
+    int type = word >> 12;
+    if (type == 0xB)
+    {
+        const auto &door = doors.at(cell);
+        word = (word & 0xF0FF) | (door.frame() << 9) | ((door.stateType == VoxelDoorAnimationStateType::Closing) << 8);
+    }
+    // 1cde is also the collision routine for missed shots. FLOR takes precedence over MAP1.
+    int flat = (floors[cell] & 0xFF) - 1;
+    if (flat < 0)
+    {
+        if (word == 0) return false;
+        if (type == 0xD) return true;
+        if (type == 9) return (word & 0x100) == 0;
+        if (type == 8) flat = word & 0xFF;
+    }
+    if (flat >= 0)
+    {
+        if (flats.at(flat).solid()) return true;
+        type = flat; // 1d10 reuses the flat index in the remaining type checks.
+    }
     if (type == 0xB)
     {
         type = word >> 8;
@@ -622,7 +663,7 @@ bool Rampage::Level::blocksSight(int x, int y) const
     }
     if (type & 8) return false;
     if ((word >> 8) == (word & 0xFF)) return true;
-    const auto box = platform(x, y);
+    const auto box = platform(word);
     return box.bottom < 0.48 ? box.top > 0.48 : box.bottom < 0.64;
 }
 
@@ -660,11 +701,40 @@ bool Rampage::Level::blocksActor(int x, int y, double elevation, bool solidDiago
     default: return true;
     }
     const int floorFlat = (floors[cell] & 0xFF) - 1;
-    if (floorFlat >= 0 && floorFlat < static_cast<int>(solidFlats.size()) && solidFlats[floorFlat])
+    if (floorFlat >= 0 && floorFlat < static_cast<int>(flats.size()) && flats[floorFlat].solid())
     {
         return true;
     }
-    return (word >> 12) == 8 && (word & 0xFF) < solidFlats.size() && solidFlats[word & 0xFF];
+    return (word >> 12) == 8 && (word & 0xFF) < flats.size() && flats[word & 0xFF].solid();
+}
+
+int Rampage::Level::scenerySprite(int index) const
+{
+    const auto &flat = flats[index];
+    // d271 uses the low byte of the global animation tick, shared by all placed flats.
+    return flat.firstSprite + static_cast<uint8_t>(actors.ticks) % flat.frameCount;
+}
+
+bool Rampage::Level::destroyScenery(int key)
+{
+    const auto it = std::find_if(placements.begin(), placements.end(), [&](const Placement &p) { return p.key(width) == key; });
+    if (it == placements.end() || flats[it->flat].threshold == 0) return false;
+    // 4393 increments the matching map-layer word, selecting the following INF flat.
+    auto &word = (it->floorLayer ? floors : walls)[key / 2];
+    if ((word & 255) != it->flat) return false;
+    ++word;
+    it->elevation += flats[it->flat + 1].elevation - flats[it->flat].elevation;
+    ++it->flat;
+    destroyedScenery.push_back(key);
+    ++wallRevision;
+    return true;
+}
+
+void Rampage::Level::addImpact(int flat, Int2 position, double elevation, bool mirror)
+{
+    if (contains(position.x >> 7, position.y >> 7) && flat >= 0 && flat < static_cast<int>(flats.size()) &&
+        flats[flat].frameCount > 0 && impacts.size() < MaxImpacts)
+        impacts.push_back({flat, 0, position, elevation, mirror});
 }
 
 Rampage::Level Rampage::loadLevel(std::optional<int> number, const PlayerStats &stats,

@@ -10,6 +10,7 @@ namespace Rampage
     {
         std::optional<Level> level;
         std::unordered_map<int, ActorSystem::Defeated> defeatedOnFloor;
+        std::unordered_map<int, std::vector<int>> destroyedOnFloor;
         Camera camera{};
         HudState hud;
         int difficulty = 1; // Easy, normal, hard.

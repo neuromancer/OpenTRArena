@@ -23,11 +23,29 @@ namespace Rampage
         std::vector<uint8_t> pixels;
     };
 
+    struct FlatDefinition
+    {
+        int firstSprite = -1, frameCount = 0;
+        int flags = 0, threshold = 0, debris = 0, sound = 0; // Retail defaults an omitted S to sound slot zero.
+        double elevation = 0.0;
+        bool solid() const { return (flags & 1) != 0; }
+        double scale() const { return (flags & 4) ? 4.0 : 1.0; }
+    };
+
     struct Placement
     {
-        int x, y, sprite;
+        int x, y, flat;
         double elevation;
         bool floorLayer;
+        int key(int width) const { return 2 * (y * width + x) + floorLayer; }
+    };
+
+    struct Impact
+    {
+        int flat, frame;
+        Int2 position;
+        double elevation;
+        bool mirrored;
     };
 
     struct Level;
@@ -64,17 +82,22 @@ namespace Rampage
         std::array<std::string, 256> sounds;
         std::vector<Sprite> sprites;
         std::vector<Placement> placements;
-        std::vector<bool> solidFlats;
+        std::vector<FlatDefinition> flats;
+        std::vector<int> destroyedScenery; // Cell and layer keys, independent of the order of the placements.
+        static constexpr size_t MaxImpacts = 30; // Retail effect pool at DS:21bc.
+        std::vector<Impact> impacts;
         ActorSystem actors;
         Palette palette;
 
         bool contains(int x, int y) const;
         ArenaVoxelType wallType(int x, int y) const;
         int wallTexture(int x, int y) const;
+        static std::array<Double2, 2> edgeEndpoints(int x, int y, int direction);
         std::array<Double2, 2> diagonalEndpoints(int x, int y) const;
         bool blocksDiagonalMovement(Int2 position, bool enemy) const;
         bool crossesDiagonal(Double2 start, Double2 end) const;
-        RaisedPlatform platform(int x, int y) const;
+        RaisedPlatform platform(uint16_t word) const;
+        RaisedPlatform platform(int x, int y) const { return platform(walls[y * width + x]); }
         int stairDirection(int x, int y) const;
         bool requiresAccessCard() const;
         Pickup pickupAt(int cell) const;
@@ -83,6 +106,9 @@ namespace Rampage
         std::optional<int> openDoorAt(int x, int y);
         bool blocksSight(int x, int y) const;
         bool blocksActor(int x, int y, double elevation = 0.0, bool solidDiagonal = true) const;
+        int scenerySprite(int flat) const;
+        bool destroyScenery(int key);
+        void addImpact(int flat, Int2 position, double elevation, bool mirror = false);
         void update(const Camera &player, double dt, EncounterEvents &events, bool freeLook = false, bool triggerHeld = false);
     };
 

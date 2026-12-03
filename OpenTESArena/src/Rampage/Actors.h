@@ -183,9 +183,10 @@ namespace Rampage
         int dropAt(int cell) const;
         void selectWeapon(WeaponType type);
         bool occupiesCell(Int2 cell) const;
-        int aimedActor(const Level &level, const Camera &camera, bool freeLook) const;
+        struct Target { int actor = -1, scenery = -1; };
+        Target aim(const Level &level, const Camera &camera, bool freeLook) const;
         void step(Level &level, const Camera &camera, EncounterEvents &events, bool freeLook, bool triggerHeld);
-        void fire(const Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
+        void fire(Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
 
       private:
         std::vector<Int2> waypoints;
@@ -196,10 +197,10 @@ namespace Rampage
         void moveGroundEnemy(Level &level, Actor &actor, Int2 player, int range, EncounterEvents &events);
         std::optional<Int2> chooseWaypoint(const Level &level, const Actor &actor, Int2 player, bool evade);
         void hitPlayer(int power);
-        void hitEnemy(const Level &level, Actor &target, EncounterEvents &events);
+        void hitEnemy(Level &level, Actor &target, EncounterEvents &events);
         void shoot(const Actor &actor, EncounterEvents &events);
         int difficultyAmount(int amount) const;
         void destroy(Actor &actor, bool contact, EncounterEvents &events);
-        bool fireRound(const Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
+        bool fireRound(Level &level, const Camera &player, bool freeLook, EncounterEvents &events);
     };
 } // namespace Rampage

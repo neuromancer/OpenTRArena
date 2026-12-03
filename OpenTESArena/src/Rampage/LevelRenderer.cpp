@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
@@ -99,12 +98,9 @@ namespace
                 }
                 else if (type == ArenaVoxelType::Edge)
                 {
-                    // DS:9742 gives the endpoints in north, east, south, west order.
                     const uint16_t word = level.walls[y * level.width + x];
-                    const int dir = (word >> 6) & 3, tile = level.wallTexture(x, y);
-                    const double x0 = x, z0 = y;
-                    const Double2 corners[] = {{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}};
-                    const Double2 a = corners[dir], b = corners[(dir + 1) % 4];
+                    const int tile = level.wallTexture(x, y);
+                    const auto [a, b] = level.edgeEndpoints(x, y, (word >> 6) & 3);
                     const double bottom = ((word >> 9) & 7) * 0.08;
                     if (tile >= 0) side(tileCount + tile, a.x, a.y, b.x, b.y, bottom, bottom + ceiling);
                 }
@@ -179,7 +175,7 @@ namespace
 } // namespace
 
 Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
-    : renderer(renderer), lastAngle(std::numeric_limits<double>::quiet_NaN())
+    : renderer(renderer)
 {
     const auto texture = [&](int w, int h, int stride) {
         const int id = checked(renderer.createObjectTexture(w, h, stride));
@@ -234,25 +230,18 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
     settings.init(Colors::Black, 1.0, lights, 0, 0.0, paletteID, lightTable, dither, dither, 1, DitheringMode::None);
     fullBrightness = checked(renderer.createMaterialInstance());
     renderer.setMaterialInstanceMeshLightPercent(fullBrightness, 1.0);
-    transforms.resize(1 + level.placements.size());
-    transformBuffer = checked(renderer.createUniformBufferMatrix4s(static_cast<int>(transforms.size())));
+    transformBuffer = checked(renderer.createUniformBufferMatrix4s(1));
     constexpr double corners[] = {0, 1, -0.5, 0, 0, -0.5, 0, 0, 0.5, 0, 1, 0.5};
     constexpr double normals[12] = {};
     constexpr double uvs[] = {0, 0, 0, 1, 1, 1, 1, 0};
     uploadMesh(renderer, billboard, corners, normals, uvs, MeshUtils::DefaultQuadVertexIndices);
-    movingTransforms.resize(2 * level.actors.instances.size() + level.doors.size());
-    if (!movingTransforms.empty())
+    movingTransforms.resize(level.placements.size() + 2 * level.actors.instances.size() + level.doors.size() + Level::MaxImpacts);
+    movingTransformBuffer = checked(renderer.createUniformBufferMatrix4s(static_cast<int>(movingTransforms.size())));
+    constexpr double mirrored[] = {1, 0, 1, 1, 0, 1, 0, 0};
+    mirroredTexCoords = checked(renderer.createVertexAttributeBuffer(4, 2));
+    if (!renderer.populateVertexAttributeBuffer(mirroredTexCoords, mirrored))
     {
-        movingTransformBuffer = checked(renderer.createUniformBufferMatrix4s(static_cast<int>(movingTransforms.size())));
-    }
-    if (!level.actors.instances.empty())
-    {
-        constexpr double mirrored[] = {1, 0, 1, 1, 0, 1, 0, 0};
-        mirroredTexCoords = checked(renderer.createVertexAttributeBuffer(4, 2));
-        if (!renderer.populateVertexAttributeBuffer(mirroredTexCoords, mirrored))
-        {
-            throw std::runtime_error("Could not upload mirrored actor texture coordinates");
-        }
+        throw std::runtime_error("Could not upload mirrored sprite texture coordinates");
     }
     buildSurfaces(level);
 }
@@ -331,17 +320,6 @@ void Rampage::LevelRenderer::buildSurfaces(const Level &level)
             objects.push_back({makeCall(mesh, material, fullBrightness, transformBuffer, 0), bounds});
         }
     }
-    for (size_t i = 0; i < level.placements.size(); ++i)
-    {
-        const auto &p = level.placements[i];
-        const auto &s = level.sprites[p.sprite];
-        const double w = s.width / 128.0, h = s.height / 128.0;
-        BoundingBox3D bounds;
-        bounds.init(Double3(p.x + 0.5, p.elevation + h * 0.5, p.y + 0.5), w, h, w);
-        const int material = materials[level.tiles.size() + p.sprite];
-        const auto call = makeCall(billboard, material, fullBrightness, transformBuffer, static_cast<int>(1 + i));
-        objects.push_back({call, bounds, p.floorLayer ? -1 : p.y * level.width + p.x});
-    }
 }
 
 int Rampage::LevelRenderer::drawDoors(const Level &level, const RenderCamera &camera)
@@ -375,26 +353,12 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
 {
     const Double3 origin = camera.floatingOriginPoint;
     const Matrix4d rotation = Matrix4d::yRotation(angle);
-    if (angle != lastAngle || origin != lastOrigin)
-    {
-        transforms[0] = Matrix4d::translation(-origin.x, -origin.y, -origin.z);
-        for (size_t i = 0; i < level.placements.size(); ++i)
-        {
-            const auto &p = level.placements[i];
-            const auto &s = level.sprites[p.sprite];
-            transforms[1 + i] = billboardTransform({p.x + 0.5, p.elevation, p.y + 0.5}, s, origin, rotation);
-        }
-        if (!renderer.populateUniformBufferMatrix4s(transformBuffer, transforms))
-        {
-            throw std::runtime_error("Could not position Rampage geometry");
-        }
-        lastAngle = angle;
-        lastOrigin = origin;
-    }
+    const Matrix4d transform = Matrix4d::translation(-origin.x, -origin.y, -origin.z);
+    if (!renderer.populateUniformBufferMatrix4s(transformBuffer, {&transform, 1}))
+        throw std::runtime_error("Could not position Rampage geometry");
     visible.clear();
     for (const Object &object : objects)
     {
-        if (object.cell >= 0 && level.walls[object.cell] == 0) continue;
         bool inside, outside;
         RendererUtils::getBBoxVisibilityInFrustum(object.bounds, camera, &inside, &outside);
         if (!outside)
@@ -405,29 +369,46 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     const Int2 viewer(static_cast<int>(camera.worldPoint.x * ActorSystem::Units),
                       static_cast<int>(camera.worldPoint.z * ActorSystem::Units));
     int drawn = drawDoors(level, camera);
-    for (const Actor &actor : level.actors.instances)
-    {
-        if (actor.ammoDropCell >= 0)
-        {
-            const int sprite = level.itemFlats[actor.info().ammoDrop];
-            const Double3 feet(actor.ammoDropCell % level.width + 0.5, 0.0, actor.ammoDropCell / level.width + 0.5);
-            movingTransforms[drawn] = billboardTransform(feet, level.sprites[sprite], origin, rotation);
-            visible.push_back(makeCall(billboard, materials[level.tiles.size() + sprite], fullBrightness, movingTransformBuffer, drawn++));
-        }
-        if (!actor.active) continue;
-        const ActorView view = level.actors.view(actor, viewer);
-        const Sprite &sprite = level.sprites[view.sprite];
-        const Double3 feet(actor.position.x / 128.0, view.elevation / 128.0, actor.position.y / 128.0);
-        const double w = sprite.width * view.scale / 128.0, h = sprite.height * view.scale / 128.0;
+    const auto drawSprite = [&](int id, Double3 feet, double scale = 1.0, bool mirrored = false) {
+        const Sprite &sprite = level.sprites[id];
+        const double w = sprite.width * scale / 128.0, h = sprite.height * scale / 128.0;
         BoundingBox3D bounds;
         bounds.init(feet + Double3(0, h * 0.5, 0), w, h, w);
         bool inside, outside;
         RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
-        if (outside) continue;
-        movingTransforms[drawn] = billboardTransform(feet, sprite, origin, rotation, view.scale);
-        auto call = makeCall(billboard, materials[level.tiles.size() + view.sprite], fullBrightness, movingTransformBuffer, drawn++);
-        if (view.mirrored) call.texCoordBufferID = mirroredTexCoords;
+        if (outside) return;
+        movingTransforms[drawn] = billboardTransform(feet, sprite, origin, rotation, scale);
+        auto call = makeCall(billboard, materials[level.tiles.size() + id], fullBrightness, movingTransformBuffer, drawn++);
+        if (mirrored) call.texCoordBufferID = mirroredTexCoords;
         visible.push_back(call);
+    };
+    for (const auto &p : level.placements)
+    {
+        if (p.floorLayer || level.walls[p.y * level.width + p.x] != 0)
+            drawSprite(level.scenerySprite(p.flat), {p.x + 0.5, p.elevation, p.y + 0.5}, level.flats[p.flat].scale());
+    }
+    for (const Actor &actor : level.actors.instances)
+    {
+        if (actor.ammoDropCell >= 0)
+        {
+            const int sprite = level.scenerySprite(level.itemFlats[actor.info().ammoDrop]);
+            const Double3 feet(actor.ammoDropCell % level.width + 0.5, 0.0, actor.ammoDropCell / level.width + 0.5);
+            drawSprite(sprite, feet);
+        }
+        if (!actor.active) continue;
+        const ActorView view = level.actors.view(actor, viewer);
+        const Double3 feet(actor.position.x / 128.0, view.elevation / 128.0, actor.position.y / 128.0);
+        drawSprite(view.sprite, feet, view.scale, view.mirrored);
+    }
+    // Impacts share their target's billboard plane. Keep their opaque pixels in front of the wreck or actor.
+    const Double3 towardsViewer(-std::cos(angle) / 1024.0, 0.0, -std::sin(angle) / 1024.0);
+    for (const auto &impact : level.impacts)
+    {
+        const Double3 feet(impact.position.x / 128.0, impact.elevation, impact.position.y / 128.0);
+        const int node = level.itemFlats[18];
+        const bool shield = node >= 0 && (impact.flat == node + 3 || impact.flat == node + 4);
+        drawSprite(level.flats[impact.flat].firstSprite + impact.frame,
+                   feet + towardsViewer, shield ? 1.5 : 1.0, impact.mirrored);
     }
     if (drawn > 0 && !renderer.populateUniformBufferMatrix4s(movingTransformBuffer, movingTransforms))
     {

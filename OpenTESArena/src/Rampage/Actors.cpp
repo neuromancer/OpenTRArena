@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "Scene.h"
+#include "../Math/MathUtils.h"
 
 namespace
 {
@@ -114,6 +115,106 @@ namespace
             from = from + along;
         }
         return true;
+    }
+
+    // Scenery is picked from the projected sprite (c537). Check the intervening map
+    // geometry at the height of that sprite so a counter can carry a shootable object.
+    bool sceneryVisible(const Level &level, const Camera &camera, Double2 forward, double depth, double height)
+    {
+        const Double2 start(camera.x, camera.y), end = start + forward * depth;
+        const double ceiling = level.ceilingUnits / 100.0;
+        if (height < 0 || height > ceiling || level.crossesDiagonal(start, end)) return false;
+        const Double3 eye(start.x, camera.elevation + 0.5, start.y);
+        const Double3 delta(forward.x * depth, height - eye.y, forward.y * depth);
+        const double length = delta.length();
+        const Double3 direction = delta / length;
+        const auto opaqueFace = [&](int x, int y, int face, int tile, double bottom) {
+            const auto [a, b] = level.edgeEndpoints(x, y, face);
+            const double top = bottom + ceiling;
+            double t;
+            if (tile < 0 || !MathUtils::rayQuadIntersection(eye, direction, {a.x, top, a.y},
+                    {a.x, bottom, a.y}, {b.x, bottom, b.y}, &t) || t >= length) return false;
+            const Double3 hit = eye + direction * t;
+            const int u = std::clamp(static_cast<int>((Double2(hit.x, hit.z) - a).dot(b - a) * TileSize), 0, TileSize - 1);
+            const int v = std::clamp(static_cast<int>((top - hit.y) * TileSize / ceiling), 0, TileSize - 1);
+            return level.tiles[tile][v * TileSize + u] != 0;
+        };
+        for (int y = static_cast<int>(std::min(start.y, end.y)); y <= static_cast<int>(std::max(start.y, end.y)); ++y)
+            for (int x = static_cast<int>(std::min(start.x, end.x)); x <= static_cast<int>(std::max(start.x, end.x)); ++x)
+            {
+                if (!level.contains(x, y)) continue;
+                const auto type = level.wallType(x, y);
+                double bottom = 0, top = ceiling;
+                if (type == ArenaVoxelType::Edge)
+                {
+                    const uint16_t word = level.walls[y * level.width + x];
+                    if (opaqueFace(x, y, (word >> 6) & 3, level.wallTexture(x, y), ((word >> 9) & 7) * 0.08)) return false;
+                    continue;
+                }
+                if (type == ArenaVoxelType::TransparentWall)
+                {
+                    for (int face = 0; face < 4; ++face)
+                        if (opaqueFace(x, y, face, level.wallTexture(x, y), 0.0)) return false;
+                    continue;
+                }
+                if (type == ArenaVoxelType::Raised)
+                {
+                    const auto box = level.platform(x, y);
+                    bottom = box.bottom;
+                    top = std::min(box.top, ceiling);
+                }
+                else if (type != ArenaVoxelType::Wall && !(type == ArenaVoxelType::Door && level.blocksSight(x, y)))
+                    continue;
+                double t;
+                if (top > bottom && MathUtils::rayBoxIntersection(eye, direction, {x + 0.5, (bottom + top) * 0.5, y + 0.5},
+                        1.0, top - bottom, 1.0, 0.0, &t) && t < length) return false;
+            }
+        return true;
+    }
+
+    void missedShot(Level &level, const Camera &camera, bool freeLook)
+    {
+        // 4422 starts 64 speed units ahead, then samples nine 254-unit steps.
+        // The effect is placed at the last clear sample before a solid cell.
+        const double angle = std::round(camera.angle * 256.0 / std::numbers::pi) * std::numbers::pi / 256.0;
+        const Int2 dir(static_cast<int>(std::lround(32767 * std::cos(angle))),
+                       static_cast<int>(std::lround(32767 * std::sin(angle))));
+        const auto step = [&](int speed) { return Int2((dir.x * speed) >> 16, (dir.y * speed) >> 16); };
+        const Int2 player = playerPosition(camera);
+        Int2 p = player + step(64);
+        const double slope = freeLook ? std::tan(camera.pitch) : 0.0;
+        const double ceiling = level.ceilingUnits / 100.0;
+        auto &actors = level.actors;
+        const bool mirrored = actors.random.next(2) != 0; // 3e19 allocates and orients the effect before tracing.
+        for (int i = 1; i < SightCells; ++i)
+        {
+            const Int2 next = p + step(254), cell = cellOf(next);
+            const double height = camera.elevation + 0.5 + std::hypot(next.x - player.x, next.y - player.y) * slope / Units;
+            if (level.blocksSight(cell.x, cell.y) || height <= 0.0 || height >= ceiling)
+            {
+                const bool automatic = actors.stats.automatic(actors.weapon.type);
+                int item = automatic ? 41 : 40;
+                int variant = actors.random.next(3);
+                double elevation = automatic ? 0.30 : 0.50;
+                if (actors.weapon.type == WeaponType::M30)
+                {
+                    item = 49;
+                    variant = actors.stats.grenade;
+                    elevation = 0.20;
+                }
+                const int first = level.itemFlats[item];
+                if (first < 0) return;
+                const int flat = first + variant;
+                if (freeLook && std::abs(slope) > 0.0001)
+                {
+                    const double h = level.sprites[level.flats[flat].firstSprite].height / double(Units);
+                    elevation = std::clamp(height - h * 0.5, 0.0, std::max(0.0, ceiling - h));
+                }
+                level.addImpact(flat, p, elevation, mirrored);
+                return;
+            }
+            p = next;
+        }
     }
 
     void advance(Level &level, Actor &actor, int heading, int speed, EncounterEvents &events)
@@ -784,12 +885,43 @@ void Rampage::ActorSystem::step(Level &level, const Camera &camera, EncounterEve
     }
 }
 
-int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, bool freeLook) const
+Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const Camera &camera, bool freeLook) const
 {
     const Int2 player = playerPosition(camera);
     const Double2 forward(std::cos(camera.angle), std::sin(camera.angle));
+    const double eye = (camera.elevation + 0.5) * Units;
+    const double slope = freeLook ? std::tan(camera.pitch) : 0.0;
+    Target target;
+    double sceneryDepth = SightCells * Units;
+    int sceneryColumn = 0;
+    for (int i = 0; i < static_cast<int>(level.placements.size()); ++i)
+    {
+        const auto &p = level.placements[i];
+        const auto &flat = level.flats[p.flat];
+        if ((!flat.solid() && flat.threshold == 0) || (!p.floorLayer && level.walls[p.y * level.width + p.x] == 0)) continue;
+        const Int2 diff = cellCenter({p.x, p.y}) - player;
+        const double depth = diff.x * forward.x + diff.y * forward.y;
+        if (depth <= 0 || depth >= sceneryDepth) continue;
+        const Sprite &sprite = level.sprites[level.scenerySprite(p.flat)];
+        const double scale = flat.scale();
+        const int u = static_cast<int>(std::floor(sprite.width * 0.5 + (diff.x * forward.y - diff.y * forward.x) / scale));
+        if (u < 0 || u >= sprite.width) continue;
+        const double bottom = std::max(0.0, p.elevation);
+        const double top = std::min(p.elevation + sprite.height * scale / Units, level.ceilingUnits / 100.0);
+        if (top <= bottom) continue;
+        double height = (bottom + top) * 0.5;
+        if (freeLook)
+        {
+            height = (eye + depth * slope) / Units;
+            const int v = static_cast<int>(std::floor(sprite.height - (height - p.elevation) * Units / scale));
+            if (v < 0 || v >= sprite.height || !sprite.pixels[v * sprite.width + u]) continue;
+        }
+        if (!sceneryVisible(level, camera, forward, depth / Units, height)) continue;
+        target.scenery = i;
+        sceneryDepth = depth;
+        sceneryColumn = u;
+    }
     double nearest = SightCells * Units;
-    int target = -1;
     for (int i = 0; i < static_cast<int>(instances.size()); ++i)
     {
         const Actor &actor = instances[i];
@@ -817,24 +949,41 @@ int Rampage::ActorSystem::aimedActor(const Level &level, const Camera &camera, b
             level.crossesDiagonal(start, start + forward * (depth / Units))) continue;
         const int u = facing.mirrored ? sprite.width - column - 1 : column;
         // Classic targeting checks the center column. Free look also tests the aimed elevation.
-        const double eye = (camera.elevation + 0.5) * Units;
         const int v = static_cast<int>(std::floor(sprite.height + (facing.elevation -
-                                                  (eye + depth * std::tan(camera.pitch))) / facing.scale));
+                                                  (eye + depth * slope)) / facing.scale));
         const int first = freeLook ? v : 0, end = freeLook ? v + 1 : sprite.height;
+        int covered = 0;
+        bool visible = false;
         for (int y = std::max(0, first); y < std::min(sprite.height, end); ++y)
         {
-            if (sprite.pixels[y * sprite.width + u] != 0)
+            if (sprite.pixels[y * sprite.width + u] == 0) continue;
+            if (target.scenery >= 0 && sceneryDepth < depth)
             {
-                nearest = depth;
-                target = i;
-                break;
+                const auto &p = level.placements[target.scenery];
+                const auto &cover = level.sprites[level.scenerySprite(p.flat)];
+                const double actorHeight = facing.elevation + (sprite.height - y - 0.5) * facing.scale;
+                const double h = eye + (actorHeight - eye) * sceneryDepth / depth;
+                const int row = static_cast<int>(std::floor(cover.height - (h - p.elevation * Units) / level.flats[p.flat].scale()));
+                if (freeLook || (row >= 0 && row < cover.height && cover.pixels[row * cover.width + sceneryColumn]))
+                {
+                    ++covered;
+                    continue;
+                }
             }
+            visible = true;
+        }
+        // 2a42 rejects a classic target when a quarter of its projected column is covered.
+        if (visible && covered * 4 < sprite.height)
+        {
+            nearest = depth;
+            target.actor = i;
         }
     }
+    if (target.actor >= 0) target.scenery = -1;
     return target;
 }
 
-void Rampage::ActorSystem::fire(const Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
+void Rampage::ActorSystem::fire(Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
 {
     if (weapon.animation.currentStateIndex != EquippedWeapon::Ready || stats.health == 0 || victoryTicks >= 0) return;
     if (!fireRound(level, camera, freeLook, events)) return;
@@ -842,7 +991,7 @@ void Rampage::ActorSystem::fire(const Level &level, const Camera &camera, bool f
     weapon.animation.setNextStateIndex(weapon.info().reloadFrames > 0 ? EquippedWeapon::Reloading : EquippedWeapon::Ready);
 }
 
-bool Rampage::ActorSystem::fireRound(const Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
+bool Rampage::ActorSystem::fireRound(Level &level, const Camera &camera, bool freeLook, EncounterEvents &events)
 {
     const bool ppc = weapon.type == WeaponType::Vtec;
     int &ammo = stats.ammo[stats.ammoType(weapon.type)];
@@ -857,21 +1006,40 @@ bool Rampage::ActorSystem::fireRound(const Level &level, const Camera &camera, b
     auto &accuracy = stats.accuracy[static_cast<size_t>(weapon.type)];
     ++accuracy.shots;
     const auto &gun = weapon.info();
-    events.sounds.push_back(ppc && stats.watts <= 100 ? 40 : gun.sound);
-    const int index = aimedActor(level, camera, freeLook);
-    if (index >= 0)
+    const auto target = aim(level, camera, freeLook);
+    if (target.actor >= 0)
     {
         ++accuracy.hits;
-        hitEnemy(level, instances[index], events);
+        hitEnemy(level, instances[target.actor], events);
     }
-    if (weapon.type == WeaponType::M30) events.sounds.push_back(9);
+    else
+    {
+        bool broken = false;
+        if (target.scenery >= 0)
+        {
+            const auto &p = level.placements[target.scenery];
+            const auto &flat = level.flats[p.flat];
+            // 433d compares one shot's weapon-table roll with H, including for the PPC and all three grenades.
+            if (p.flat <= 64 && flat.threshold > 0 && gun.minDamage + random.next(gun.maxDamage - gun.minDamage + 1) >= flat.threshold)
+            {
+                const double elevation = flat.elevation;
+                broken = level.destroyScenery(p.key(level.width));
+                if (broken)
+                {
+                    if (flat.sound >= 0 && flat.sound < 255) events.sounds.push_back(flat.sound);
+                    if (flat.debris > 0) level.addImpact(flat.debris, cellCenter({p.x, p.y}), elevation);
+                }
+            }
+        }
+        if (!broken) missedShot(level, camera, freeLook);
+    }
+    events.sounds.push_back(ppc && stats.watts <= 100 ? 40 : gun.sound);
     return true;
 }
 
-void Rampage::ActorSystem::hitEnemy(const Level &level, Actor &target, EncounterEvents &events)
+void Rampage::ActorSystem::hitEnemy(Level &level, Actor &target, EncounterEvents &events)
 {
     // Retail damage routine 2aa3. Zero HP is still alive.
-    if (target.type == ActorType::MetaNode && !(weapon.type == WeaponType::Vtec && stats.vtecParts.all())) return;
     int low = weapon.info().minDamage, high = weapon.info().maxDamage;
     if (weapon.type == WeaponType::M30)
     {
@@ -880,6 +1048,21 @@ void Rampage::ActorSystem::hitEnemy(const Level &level, Actor &target, Encounter
         high = maxima[stats.grenade];
     }
     const int damage = weapon.type == WeaponType::Vtec ? stats.watts : low + random.next(high - low + 1);
+    const bool shield = target.type == ActorType::MetaNode;
+    const bool vulnerable = !shield || (weapon.type == WeaponType::Vtec && stats.vtecParts.all());
+    const bool penetrated = vulnerable && damage >= target.info().resistance;
+    if (shield)
+        level.addImpact(level.itemFlats[18] + (penetrated ? 4 : 3), target.position, target.elevation / double(Units), random.next(2) != 0);
+    if (!vulnerable) return;
+    if (penetrated)
+    {
+        // 2b76 creates a spark or the selected grenade animation on the single targeted actor.
+        const bool grenade = weapon.type == WeaponType::M30;
+        const int first = level.itemFlats[grenade ? 49 : 40];
+        const double elevation = target.elevation == 0 ? 0.40 : target.elevation / double(Units);
+        if (first >= 0) level.addImpact(first + (grenade ? stats.grenade : 0), target.position,
+                                         grenade ? 0.20 : elevation, random.next(2) != 0);
+    }
     target.health -= std::max(0, damage - target.info().resistance);
     target.waypoint.reset();
     if (damage >= target.info().resistance && target.pose == Actor::Attack) target.cooldown = 0;

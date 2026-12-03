@@ -197,6 +197,16 @@ namespace
             out.fields(static_cast<int>(actor.pose), actor.frame, actor.regenTicks, actor.exposed, actor.dropped, actor.ammoDropCell);
             writeAnimation(out, actor.animation);
         }
+        for (int floor = 1; floor <= level.floorCount; ++floor)
+        {
+            const auto it = game.destroyedOnFloor.find(floor);
+            if (floor != level.number && it == game.destroyedOnFloor.end()) continue;
+            const auto &keys = floor == level.number ? level.destroyedScenery : it->second;
+            for (const int key : keys) out.fields(floor, key);
+        }
+        out.fields(0, level.impacts.size());
+        for (const auto &e : level.impacts)
+            out.fields(e.flat, e.frame, e.position.x, e.position.y, e.elevation, e.mirrored);
         return out.stream.str();
     }
 
@@ -388,6 +398,35 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
                 (actor.health >= actor.info().deathThreshold || actors.defeated.test(i)) && actor.health <= actor.maxHealth() &&
                 std::abs(double(actor.elevation)) <= 32768);
         readAnimation(in, actor.animation);
+    }
+    // Released slots end immediately after the actors. Scenery and active impacts follow when present.
+    in.stream >> std::ws;
+    if (!in.stream.eof())
+    {
+        int floor, value;
+        in.fields(floor, value);
+        while (floor != 0)
+        {
+            require(floor > 0 && floor <= floorCount && value >= 0 && value < 2 * 128 * 128);
+            if (floor == level.number) require(level.destroyScenery(value));
+            else
+            {
+                auto &keys = game.destroyedOnFloor[floor];
+                require(std::find(keys.begin(), keys.end(), value) == keys.end());
+                keys.push_back(value);
+            }
+            in.fields(floor, value);
+        }
+        require(value >= 0 && static_cast<size_t>(value) <= Level::MaxImpacts);
+        for (int i = 0; i < value; ++i)
+        {
+            Impact e{};
+            in.fields(e.flat, e.frame, e.position.x, e.position.y, e.elevation, e.mirrored);
+            require(e.flat >= 0 && e.flat < static_cast<int>(level.flats.size()) &&
+                    e.frame >= 0 && e.frame < level.flats[e.flat].frameCount && inMap(e.position) &&
+                    std::isfinite(e.elevation) && std::abs(e.elevation) <= 256.0);
+            level.impacts.push_back(e);
+        }
     }
     in.stream >> std::ws;
     require(in.stream.eof());

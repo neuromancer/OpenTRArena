@@ -25,7 +25,6 @@ namespace Rampage
         {
             RenderDrawCall call;
             BoundingBox3D bounds;
-            int cell = -1; // MAP1 flat, cleared on pickup.
         };
         Renderer &renderer;
         std::vector<ScopedObjectTextureRef> textures;
@@ -35,7 +34,6 @@ namespace Rampage
         std::unordered_map<int, RenderMaterialID> cutoutMaterials;
         RenderMeshInstance billboard;
         std::vector<Object> objects;
-        std::vector<Matrix4d> transforms;
         std::vector<RenderDrawCall> visible;
         RenderFrameSettings settings;
         UniformBufferID transformBuffer = -1;
@@ -43,8 +41,6 @@ namespace Rampage
         VertexAttributeBufferID mirroredTexCoords = -1;
         std::vector<Matrix4d> movingTransforms;
         RenderMaterialInstanceID fullBrightness = -1;
-        double lastAngle;
-        Double3 lastOrigin;
 
         void buildSurfaces(const Level &level);
         RenderMaterialID cutoutMaterial(int tile);

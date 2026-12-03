@@ -56,7 +56,7 @@ The Beretta, SPAS-12, and M-30 fire once per press. The Uzi fires two-round burs
 
 In **Setup**, choose **Save**, select **<< NEW FILE >>**, type a description, and press **Enter**. Choose **Load** there or at the main menu to resume. In Setup, **S**, **L**, and **D** open the save, load, and delete screens.
 
-Native `.rsg` saves retain floor progress, pickups, doors, enemies, and weapon animations. You can save in one renderer and resume in the other. The default location is SDL’s per-user `OpenTRArena/saves` directory. The original DOS release uses its own `.SAV` and `.SAE` files.
+Native `.rsg` saves retain floor progress, pickups, doors, enemies, destroyed scenery, and active weapon and impact animations. You can save in one renderer and resume in the other. The default location is SDL’s per-user `OpenTRArena/saves` directory. The original DOS release uses its own `.SAV` and `.SAE` files.
 
 Press **Cmd+S** or **Ctrl+S** to save a numbered PNG such as `OpenTRArena-00000.png`. The filename appears in the game for three seconds after the capture. Screenshots go to the Desktop on macOS and to **OpenTRArena Screenshots** in the Pictures folder on Windows and Linux. If the system supplies no Pictures or Desktop location, the game uses its working directory.
 
