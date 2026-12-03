@@ -29,6 +29,7 @@ add_executable(rampage
     ${src}/Rampage/Main.cpp
     ${src}/Rampage/Actors.cpp
     ${src}/Rampage/Cinematic.cpp
+    ${src}/Rampage/GameData.cpp
     ${src}/Rampage/GameplayHud.cpp
     ${src}/Rampage/MenuArt.cpp
     ${src}/Rampage/Music.cpp

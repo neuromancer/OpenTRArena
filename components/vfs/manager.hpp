@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -13,25 +14,25 @@ namespace VFS
 
 using IStreamPtr = std::shared_ptr<std::istream>;
 
+// Finds a loose DOS file, including case variants and ISO 9660's optional ";1" suffix.
+std::filesystem::path findDosFile(const std::filesystem::path &path);
+
 class Manager
 {
 	Manager(const Manager&) = delete;
 	Manager& operator=(const Manager&) = delete;
 
-	static std::vector<std::string> getFilesWithExtensionRecursively(const std::string &directoryPath, const char *extension);
+	static std::vector<std::string> getFilesWithExtensionRecursively(const std::filesystem::path &directoryPath, const char *extension);
 
 	Manager();
 public:
-	void initialize(std::string&& rootPath = std::string());
-	void addDataPath(std::string&& path);
+	void initialize(std::filesystem::path rootPath = {});
+	void addDataPath(std::filesystem::path path);
 
 	IStreamPtr open(const char *name, bool *inGlobalBSA);
 	IStreamPtr open(const char *name);
 
-	// Special open method intended for Unix systems since the Arena floppy and CD versions don't
-	// have consistent casing for some files (like SPELLSG.65). This method is specific to Arena's
-	// files and is not a general solution for case-insensitive file loading.
-	// - To do: replace with something using std::filesystem::equivalent() (C++17)?
+	// Opens a DOS filename across the different casing used on floppy and CD installations.
 	IStreamPtr openCaseInsensitive(const char *name, bool *inGlobalBSA);
 	IStreamPtr openCaseInsensitive(const char *name);
 

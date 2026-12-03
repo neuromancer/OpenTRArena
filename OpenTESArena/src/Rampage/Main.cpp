@@ -17,6 +17,7 @@
 #include <png.h>
 #include "SDL.h"
 #include "Cinematic.h"
+#include "GameData.h"
 #include "GameplayHud.h"
 #include "LevelRenderer.h"
 #include "MenuArt.h"
@@ -1647,7 +1648,7 @@ namespace
         EncounterEvents events;
         for (int i = 0; i < 12; ++i) switching.level->update(switching.camera, ActorSystem::Tick, events);
         step(12);
-        constexpr int ammoLabel = 16 * ScreenWidth + 7;
+        constexpr int ammoLabel = 16 * ScreenWidth + 6; // Ink on the A that stays visible during the damage flash.
         if (switching.level->actors.weapon.type != WeaponType::Uzi || actors.weapon.type != WeaponType::Uzi ||
             actors.weapon.animation.currentStateIndex != EquippedWeapon::Ready ||
             captureView(display, game)[ammoLabel] != game.level->palette[14].toRGBA())
@@ -2295,20 +2296,6 @@ namespace
         return hash;
     }
 
-    fs::path defaultDataPath()
-    {
-        const fs::path exeDir = Platform::getBasePath();
-        for (auto path : {exeDir / "gamedata/full", exeDir / "../gamedata/full", fs::current_path() / "gamedata/full",
-                          fs::current_path()})
-        {
-            if (fs::exists(path / "GAME.MIF"))
-            {
-                return path;
-            }
-        }
-        return exeDir / "gamedata/full";
-    }
-
     struct SaveCheckDirectory
     {
         fs::path path;
@@ -2364,7 +2351,8 @@ int main(int argc, char **argv)
                              "  --cheats   Unlock the Ctrl+1 through Ctrl+5 shortcuts in new and loaded games.\n"
                              "  --check    Verify the retail menu, gameplay, saves and audio, then exit.\n"
                              "  @N         Start a new game on retail floor N (1 through 32).\n"
-                             "  --saves-dir DIR   Store saved games in this directory.\n";
+                             "  --saves-dir DIR   Store saved games in this directory.\n"
+                             "  Omit the full-CD directory to search beside the executable, the working directory, and mounted media.\n";
                 return 0;
             }
             else if (arg.starts_with("@"))
@@ -2377,23 +2365,14 @@ int main(int argc, char **argv)
             }
             else if (path.empty() && !arg.starts_with("-"))
             {
-                path = argv[i];
+                path = std::u8string(arg.begin(), arg.end());
             }
             else
             {
                 throw std::runtime_error(Usage);
             }
         }
-        if (path.empty())
-        {
-            path = defaultDataPath();
-        }
-        if (!fs::is_regular_file(path / "GLOBAL.BSA") || !fs::is_regular_file(path / "GAME.MIF"))
-        {
-            throw std::runtime_error("Supply the full CD directory containing GLOBAL.BSA and GAME.MIF. Checked " +
-                                     path.string());
-        }
-        VFS::Manager::get().initialize(path.string());
+        VFS::Manager::get().initialize(findGameData(path));
         std::optional<SaveCheckDirectory> scratch;
         if (check) saves = scratch.emplace().path;
         else if (saves.empty())

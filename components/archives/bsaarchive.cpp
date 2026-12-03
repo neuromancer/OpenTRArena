@@ -71,7 +71,7 @@ void BsaArchive::loadNamed(size_t count, std::istream& stream)
     }
 }
 
-void BsaArchive::load(const std::string &fname)
+void BsaArchive::load(const std::filesystem::path &fname)
 {
     mFilename = fname;
     mLookupName.clear();
@@ -80,7 +80,7 @@ void BsaArchive::load(const std::string &fname)
     std::ifstream stream(mFilename, std::ios::binary);
     if (!stream.is_open())
     {
-        DebugLogErrorFormat("Failed to open %s.", mFilename.c_str());
+        DebugLogErrorFormat("Failed to open %s.", mFilename.string().c_str());
         return;
     }
 

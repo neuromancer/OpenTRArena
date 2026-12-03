@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -20,14 +21,14 @@ class BsaArchive : public Archive {
     };
     std::vector<Entry> mEntries;
 
-    std::string mFilename;
+    std::filesystem::path mFilename;
 
     void loadNamed(size_t count, std::istream &stream);
 
     IStreamPtr open(const Entry &entry);
 
 public:
-    void load(const std::string &fname);
+    void load(const std::filesystem::path &fname);
 
     virtual IStreamPtr open(const char *name) override;
     virtual bool exists(const char *name) const override;

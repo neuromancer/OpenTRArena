@@ -16,7 +16,15 @@ Three floors of the retail campaign, captured in Vulkan mode. Select an image to
 
 Download the ZIP for Windows x86-64, Linux x86-64, or macOS (Apple Silicon or Intel) and extract it into a writable folder. You can also build the executable yourself. [Download the latest release](https://github.com/neuromancer/OpenTRArena/releases/latest) · [Build from source](#build-from-source)
 
-Copy the following files from your full PC CD release into `gamedata/full/` beside the executable, or pass their directory on the command line.
+Insert or mount your full PC CD, or copy its files into `gamedata/full/` beside the executable. Launch with `./rampage` on macOS and Linux or `.\rampage.exe` on Windows. Add `--modern` for Vulkan and mouselook.
+
+On all three systems, Rampage checks `gamedata/full/` beside the executable, the executable’s directory itself, then `gamedata/full/` and the current directory where you launched it. It also checks `../gamedata/full/` relative to the executable for source builds. If these locations have no complete installation, Rampage checks mounted media.
+
+| Platform | Mounted media searched |
+| --- | --- |
+| Windows | Physical and virtual CD/DVD drives, including ISOs mounted in File Explorer and optical volumes mounted in folders. |
+| macOS | Local volumes under `/Volumes` and CD/DVD filesystems mounted elsewhere. |
+| Linux | Mounted ISO 9660 and UDF discs, including custom mount points such as `/mnt/cdrom`, and desktop mounts under `/run/media/<user>/` or `/media/`. |
 
 | Game files | Used for |
 | --- | --- |
@@ -28,7 +36,7 @@ Copy the following files from your full PC CD release into `gamedata/full/` besi
 ./rampage --modern "/path/to/retail-game"
 ```
 
-On Windows, run `.\rampage.exe`. Omit the directory argument when using `gamedata/full/`. Omit `--modern` for the software renderer. Both renderers use the player’s light, floor fixtures, and weapon and explosion flashes. For a source build, the executable is typically `build/rampage` or `build/Release/rampage.exe`.
+Passing a directory selects that copy explicitly. Omit `--modern` for the software renderer. Both renderers use the player’s light, floor fixtures, and weapon and explosion flashes. For a source build, the executable is typically `build/rampage` or `build/Release/rampage.exe`.
 
 Choose a difficulty and select **New Game** to play the briefing and enter Cyberdyne Ground Level. **Space**, **Esc**, or a left click skips the current cinematic sequence. During the victory ending, each press advances one clip.
 

@@ -4,43 +4,56 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 #include <vector>
 
 #include "manager.hpp"
 #include "../archives/bsaarchive.hpp"
 #include "../debug/Debug.h"
-#include "../utilities/Directory.h"
 #include "../utilities/Span.h"
 #include "../utilities/String.h"
 
 namespace
 {
-	std::vector<std::string> gRootPaths;
+	namespace fs = std::filesystem;
+	std::vector<fs::path> gRootPaths;
 	Archives::BsaArchive gGlobalBsa;
+}
+
+std::filesystem::path VFS::findDosFile(const fs::path &path)
+{
+	std::error_code ec;
+	if (fs::is_regular_file(path, ec)) return path;
+
+	const auto filename = path.filename().native();
+	const auto lower = [](fs::path::value_type c) { return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c; };
+	for (fs::directory_iterator it(path.has_parent_path() ? path.parent_path() : ".", ec), end; it != end; it.increment(ec))
+	{
+		const auto name = it->path().filename().native();
+		std::basic_string_view<fs::path::value_type> candidate(name);
+		if (candidate.size() >= 2 && candidate[candidate.size() - 2] == ';' && candidate.back() == '1')
+			candidate.remove_suffix(2);
+		if (std::ranges::equal(candidate, filename, {}, lower, lower) && it->is_regular_file(ec))
+			return it->path();
+	}
+	return {};
 }
 
 VFS::Manager::Manager()
 {
 }
 
-void VFS::Manager::initialize(std::string&& rootPath)
+void VFS::Manager::initialize(fs::path rootPath)
 {
-	if (rootPath.empty())
-		rootPath += "./";
-	else if ((rootPath.back() != '/') && (rootPath.back() != '\\'))
-		rootPath += '/';
-
-	gGlobalBsa.load(rootPath + "GLOBAL.BSA");
-	gRootPaths.push_back(std::move(rootPath));
+	if (rootPath.empty()) rootPath = ".";
+	const fs::path archive = findDosFile(rootPath / "GLOBAL.BSA");
+	gGlobalBsa.load(archive.empty() ? rootPath / "GLOBAL.BSA" : archive);
+	this->addDataPath(std::move(rootPath));
 }
 
-void VFS::Manager::addDataPath(std::string&& path)
+void VFS::Manager::addDataPath(fs::path path)
 {
-	if (path.empty())
-		path += "./";
-	else if ((path.back() != '/') && (path.back() != '\\'))
-		path += '/';
-
+	if (path.empty()) path = ".";
 	gRootPaths.push_back(std::move(path));
 }
 
@@ -52,17 +65,17 @@ VFS::IStreamPtr VFS::Manager::open(const char *name, bool *inGlobalBSA)
 	// Look for a root directory that contains the file, preferring newest roots.
 	for (int i = static_cast<int>(gRootPaths.size()) - 1; i >= 0; i--)
 	{
-		const std::string &rootPath = gRootPaths[i];
-		const std::string filePath = rootPath + name;
+		const fs::path filePath = gRootPaths[i] / name;
 
 		std::error_code errorCode;
 		if (std::filesystem::is_regular_file(filePath, errorCode))
 		{
-			*inGlobalBSA = false;
-
-			std::unique_ptr<std::ifstream> stream = std::make_unique<std::ifstream>();
-			stream->open(filePath, std::ios::binary);
-			return VFS::IStreamPtr(std::move(stream));
+			auto stream = std::make_shared<std::ifstream>(filePath, std::ios::binary);
+			if (*stream)
+			{
+				*inGlobalBSA = false;
+				return stream;
+			}
 		}
 	}
 
@@ -105,9 +118,21 @@ VFS::IStreamPtr VFS::Manager::openCaseInsensitive(const char *name, bool *inGlob
 
 		stream = this->open(newName.c_str(), inGlobalBSA);
 
-		// The caller does error checking to see if this is null.
-		return stream;
+		if (stream != nullptr) return stream;
 	}
+
+	for (auto it = gRootPaths.rbegin(); it != gRootPaths.rend(); ++it)
+	{
+		const fs::path file = findDosFile(*it / name);
+		if (file.empty()) continue;
+		auto loose = std::make_shared<std::ifstream>(file, std::ios::binary);
+		if (*loose)
+		{
+			*inGlobalBSA = false;
+			return loose;
+		}
+	}
+	return nullptr;
 }
 
 VFS::IStreamPtr VFS::Manager::openCaseInsensitive(const char *name)
@@ -170,8 +195,7 @@ bool VFS::Manager::exists(const char *name)
 {
 	for (int i = static_cast<int>(gRootPaths.size()) - 1; i >= 0; i--)
 	{
-		const std::string &rootPath = gRootPaths[i];
-		const std::string filePath = rootPath + name;
+		const fs::path filePath = gRootPaths[i] / name;
 		
 		std::error_code errorCode;
 		if (std::filesystem::exists(filePath, errorCode))
@@ -183,17 +207,13 @@ bool VFS::Manager::exists(const char *name)
 	return gGlobalBsa.exists(name);
 }
 
-std::vector<std::string> VFS::Manager::getFilesWithExtensionRecursively(const std::string &directoryPath, const char *extension)
+std::vector<std::string> VFS::Manager::getFilesWithExtensionRecursively(const fs::path &directoryPath, const char *extension)
 {
 	std::vector<std::string> filenames;
-	if (!Directory::exists(directoryPath.c_str()))
+	std::error_code ec;
+	for (fs::recursive_directory_iterator it(directoryPath, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec))
 	{
-		return filenames;
-	}
-
-	const std::filesystem::path directoryFsPath(directoryPath);
-	for (const std::filesystem::directory_entry &dirEntry : std::filesystem::recursive_directory_iterator(directoryFsPath))
-	{
+		const auto &dirEntry = *it;
 		std::error_code errorCode;
 		if (!dirEntry.is_regular_file(errorCode))
 		{
@@ -207,7 +227,7 @@ std::vector<std::string> VFS::Manager::getFilesWithExtensionRecursively(const st
 			continue;
 		}
 
-		const std::filesystem::path fileRelativePath = std::filesystem::relative(filePath, directoryFsPath);
+		const std::filesystem::path fileRelativePath = std::filesystem::relative(filePath, directoryPath);
 		filenames.emplace_back(fileRelativePath.generic_string());
 	}
 
@@ -220,7 +240,7 @@ std::vector<std::string> VFS::Manager::listFilesWithExtension(const char *extens
 	std::vector<std::string> filenames;
 	for (int i = static_cast<int>(gRootPaths.size()) - 1; i >= 0; i--)
 	{
-		const std::string &rootPath = gRootPaths[i];
+		const fs::path &rootPath = gRootPaths[i];
 		std::vector<std::string> filenamesInRootPath = VFS::Manager::getFilesWithExtensionRecursively(rootPath, extension);
 		if (!filenamesInRootPath.empty())
 		{

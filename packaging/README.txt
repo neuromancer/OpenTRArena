@@ -1,12 +1,14 @@
 OpenTRArena
 ===========
 
-Unzip the entire archive into a writable folder. Copy GLOBAL.BSA and GAME.MIF
-from your full PC CD release of The Terminator: Rampage into gamedata/full/
-inside that folder. Copy the CD's .FLC files there as well to play the movies.
+Unzip the entire archive into a writable folder. Insert or mount your full PC
+CD of The Terminator: Rampage, or copy GLOBAL.BSA and GAME.MIF beside the
+executable or into gamedata/full/ there. Include the CD's .FLC files for movies.
 
-Start rampage.exe on Windows or ./rampage on Linux and macOS. To use Vulkan
-and mouselook, add --modern. To use an existing installation, pass its path:
+Start rampage.exe on Windows or ./rampage on Linux and macOS. It also checks
+the working directory and its gamedata/full/ folder on all three platforms.
+Mounted CDs and ISOs are detected automatically. Add --modern for Vulkan and
+mouselook. To select a specific installation, pass its path.
 
     ./rampage --modern "/path/to/retail-game"
     .\rampage.exe --modern "D:\Games\Rampage"
