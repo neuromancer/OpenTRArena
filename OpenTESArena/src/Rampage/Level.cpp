@@ -316,7 +316,10 @@ namespace
                     case 'S': value >> flat.sound; break;
                     }
                 }
-                flat.elevation = ((flat.flags & 0x20 ? level.ceilingUnits : 0) - yOffset) / 100.0;
+                const bool ceilingMounted = (flat.flags & 0x20) != 0;
+                // Retail draws furniture over the floor. A depth-tested sprite must sit on its support.
+                if (flat.solid() && !ceilingMounted) yOffset = std::min(yOffset, 0);
+                flat.elevation = ((ceilingMounted ? level.ceilingUnits : 0) - yOffset) / 100.0;
             }
             else if (section == "@SOUND")
             {
