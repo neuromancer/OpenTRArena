@@ -15,7 +15,7 @@ namespace Rampage
         int target = -1, bobPhase = 0;
         bool showMap = true, showTarget = true, walking = false;
         PickupNotice notice;
-        double noticeSeconds = 0.0;
+        double noticeSeconds = 0.0, hitFlashSeconds = 0.0;
 
         void showNotice(PickupNotice value, int ticks = 10)
         {
@@ -61,7 +61,7 @@ namespace Rampage
         std::array<WeaponArt, Weapons.size()> weaponArt;
         Picture targetFrame;
         std::array<std::vector<Picture>, Enemies.size()> portraits;
-        ScopedUiTextureRef readouts, vitals, scanner, fullMap;
+        ScopedUiTextureRef readouts, vitals, scanner, fullMap, hitFlash;
         std::array<uint8_t, 256> flatColors{};
         std::optional<std::array<int, 7>> lastReadouts;
         PlayerStats::Ammo lastAmmo = PlayerStats::Bullets;

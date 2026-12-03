@@ -207,7 +207,7 @@ namespace
         out.fields(0, level.impacts.size());
         for (const auto &e : level.impacts)
             out.fields(e.flat, e.frame, e.position.x, e.position.y, e.elevation, e.mirrored);
-        out.fields(actors.muzzleFlash);
+        out.fields(actors.muzzleFlash, game.hud.hitFlashSeconds);
         return out.stream.str();
     }
 
@@ -430,6 +430,12 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
         }
         in.stream >> std::ws;
         if (!in.stream.eof()) in.fields(actors.muzzleFlash);
+        in.stream >> std::ws;
+        if (!in.stream.eof())
+        {
+            in.fields(game.hud.hitFlashSeconds);
+            require(game.hud.hitFlashSeconds >= 0.0 && game.hud.hitFlashSeconds <= ActorSystem::Tick);
+        }
     }
     in.stream >> std::ws;
     require(in.stream.eof());

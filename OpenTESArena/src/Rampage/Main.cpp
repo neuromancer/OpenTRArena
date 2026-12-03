@@ -49,6 +49,7 @@ namespace
         ComponentList,
         Cinematic,
         Victory,
+        DefeatFlash,
         Level
     };
 
@@ -386,7 +387,13 @@ namespace
 
         void updateLevel(double dt, bool walking = false, bool triggerHeld = false)
         {
-            if (screen != Screen::Level) return;
+            if (screen != Screen::Level && screen != Screen::DefeatFlash) return;
+            hud.hitFlashSeconds = std::max(0.0, hud.hitFlashSeconds - dt);
+            if (screen == Screen::DefeatFlash)
+            {
+                if (hud.hitFlashSeconds == 0.0) playCinematic(Cinematic::Defeat);
+                return;
+            }
             if (!hud.notice.text.empty())
             {
                 hud.noticeSeconds -= dt;
@@ -395,6 +402,7 @@ namespace
             EncounterEvents events;
             const uint64_t before = level->actors.ticks;
             level->update(camera, dt, events, freeLook, triggerHeld);
+            if (events.playerHit) hud.hitFlashSeconds = ActorSystem::Tick;
             hud.walking = walking;
             if (walking)
             {
@@ -408,7 +416,11 @@ namespace
             hud.target = target;
             playEncounter(events);
             if (level->actors.victoryTicks == 0) playCinematic(Cinematic::Ending);
-            else if (level->actors.stats.health == 0) playCinematic(Cinematic::Defeat);
+            else if (level->actors.stats.health == 0)
+            {
+                if (events.playerHit) screen = Screen::DefeatFlash;
+                else playCinematic(Cinematic::Defeat);
+            }
         }
 
         void movePlayer(double forward, double sideways)
@@ -449,6 +461,7 @@ namespace
                 camera.angle = std::remainder(camera.angle + std::numbers::pi, 2.0 * std::numbers::pi);
                 hud.target = -1;
                 hud.notice = {};
+                hud.hitFlashSeconds = 0.0;
                 scanFloor();
                 audio.playMusic(explorationMusic(destination), true);
                 return;
@@ -580,7 +593,7 @@ namespace
                 if (k == SDLK_F1) showSchematic(true);
                 else if (k == SDLK_ESCAPE || k == SDLK_RETURN || k == SDLK_v) screen = Screen::Level;
             }
-            else if (k == SDLK_ESCAPE)
+            else if (k == SDLK_ESCAPE && (screen == Screen::Level || screen == Screen::Setup))
             {
                 back();
             }
@@ -646,6 +659,7 @@ namespace
             case Screen::Cinematic:
             case Screen::Victory:
                 return panel;
+            case Screen::DefeatFlash:
             case Screen::Level:
                 break;
             }
@@ -778,7 +792,7 @@ namespace
                 return ui;
             };
             RenderCamera camera;
-            if (game.screen == Screen::Level)
+            if (game.screen == Screen::Level || game.screen == Screen::DefeatFlash)
             {
                 if (!scene || levelGeneration != game.levelGeneration)
                 {
@@ -1010,7 +1024,7 @@ namespace
                 }
                 captured = wanted;
             }
-            const bool showCursor = !focused || game.screen != Screen::Cinematic;
+            const bool showCursor = !focused || (game.screen != Screen::Cinematic && game.screen != Screen::DefeatFlash);
             if (showCursor != cursorVisible)
             {
                 SDL_ShowCursor(showCursor ? SDL_ENABLE : SDL_DISABLE);
@@ -1126,6 +1140,7 @@ namespace
             last = now;
             if (focused && game.screen == Screen::Cinematic && !game.cinematic->update(std::min(elapsed, 0.25), game.panel, game.audio))
                 game.nextClip();
+            else if (focused && game.screen == Screen::DefeatFlash) game.updateLevel(elapsed);
             else if (game.screen == Screen::Level && focused && !input.waiting)
             {
                 const uint8_t *keys = SDL_GetKeyboardState(nullptr);

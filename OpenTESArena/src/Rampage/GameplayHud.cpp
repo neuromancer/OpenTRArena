@@ -176,6 +176,14 @@ Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level) : rend
     readouts = makeTexture(renderer, ScreenWidth, 60);
     vitals = makeTexture(renderer, 32, ScreenHeight - VitalsY);
     scanner = makeTexture(renderer, ScreenWidth - ScannerX, ScreenHeight - ScannerY);
+    // Retail 08a3 writes palette index four to odd checkerboard pixels after drawing the HUD.
+    hitFlash = makeTexture(renderer, ScreenWidth, ScreenHeight);
+    auto flashPixels = clearTexture(hitFlash);
+    const uint32_t red = level.palette[4].toRGBA();
+    for (int y = 0; y < ScreenHeight; ++y)
+        for (int x = (y + 1) & 1; x < ScreenWidth; x += 2)
+            flashPixels.set(x, y, red);
+    hitFlash.unlockTexels();
     // Retail 11a4 initializes the flat palette and then maps each INF item to its flat index.
     for (size_t i = 0; i < flatColors.size(); i += 4) flatColors[i] = 0x68;
     constexpr uint8_t itemColors[] = {0x9E, 0xA5, 0x61, 0xE4, 0x3E};
@@ -423,5 +431,7 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         drawFullMap(level, camera);
         add(fullMap, {ScreenWidth - fullMap.getWidth(), 0}, right, -canvas.y);
     }
+    if (state.hitFlashSeconds > 0.0)
+        elements.emplace_back(hitFlash.get(), Rect(0, 0, size.x, size.y));
     return elements;
 }

@@ -527,7 +527,7 @@ bool Rampage::ActorSystem::occupiesCell(Int2 cell) const
     });
 }
 
-void Rampage::ActorSystem::hitPlayer(int power)
+void Rampage::ActorSystem::hitPlayer(int power, EncounterEvents &events)
 {
     if (stats.cheats.noDamage) return; // Retail 405b exits before choosing an armor location.
     // 405b first applies the hit location's protection and armor, then carries excess damage to health.
@@ -535,7 +535,9 @@ void Rampage::ActorSystem::hitPlayer(int power)
     constexpr int protection[] = {30, 20, 20, 45, 15, 15, 15, 15, 20, 20};
     const int roll = random.next(32);
     const int part = static_cast<int>(std::lower_bound(std::begin(lastRoll), std::end(lastRoll), roll) - lastRoll);
-    const int damage = std::max(0, power - protection[part]);
+    const int damage = power - protection[part];
+    if (damage < 0) return;
+    events.playerHit = true; // 41ea also flashes on an exact match with the location's protection.
     stats.health = std::max(0, stats.health - std::max(0, damage - stats.armor[part]));
     stats.armor[part] = std::max(0, stats.armor[part] - damage);
 }
@@ -553,7 +555,7 @@ void Rampage::ActorSystem::destroy(Actor &actor, bool contact, EncounterEvents &
     events.sounds.push_back(actor.info().deathSound);
     if (contact)
     {
-        hitPlayer(50);
+        hitPlayer(50, events);
     }
     else
     {
@@ -641,7 +643,7 @@ void Rampage::ActorSystem::shoot(const Actor &actor, EncounterEvents &events)
     const auto &info = actor.info();
     events.sounds.push_back(info.shotSound);
     if (random.next(101) <= info.accuracy)
-        hitPlayer(info.minShot + random.next(info.maxShot - info.minShot));
+        hitPlayer(info.minShot + random.next(info.maxShot - info.minShot), events);
 }
 
 void Rampage::ActorSystem::moveGroundEnemy(Level &level, Actor &actor, Int2 player, int range, EncounterEvents &events)

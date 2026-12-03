@@ -85,6 +85,7 @@ namespace Rampage
     {
         std::vector<int> sounds; // Slots in the level's @SOUND table.
         int music = -1;          // Zero resumes exploration, 1..4 select a combat cue.
+        bool playerHit = false;
     };
 
     enum class WeaponType { Beretta, Uzi, M16, AK47, Spas, HK95, M30, Vtec };
@@ -198,7 +199,7 @@ namespace Rampage
         void moveEnemy(Level &level, Actor &actor, Int2 player, int distance, EncounterEvents &events);
         void moveGroundEnemy(Level &level, Actor &actor, Int2 player, int range, EncounterEvents &events);
         std::optional<Int2> chooseWaypoint(const Level &level, const Actor &actor, Int2 player, bool evade);
-        void hitPlayer(int power);
+        void hitPlayer(int power, EncounterEvents &events);
         void hitEnemy(Level &level, Actor &target, EncounterEvents &events);
         void shoot(const Actor &actor, EncounterEvents &events);
         int difficultyAmount(int amount) const;
