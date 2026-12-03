@@ -111,4 +111,4 @@ The check loads all 32 floors, collects all 14 components, verifies save and loa
 
 ## License
 
-OpenTRArena’s source code is distributed under the [MIT license](LICENSE.txt).
+OpenTRArena’s source code is distributed under the [MIT license](LICENSE.txt). OpenAI Codex and Anthropic Claude were used during the reconstruction.
