@@ -179,7 +179,7 @@ INFLoreText::INFLoreText(bool isDisplayedOnce)
 	this->isDisplayedOnce = isDisplayedOnce;
 }
 
-bool INFFile::init(const char *filename)
+bool INFFile::tryReadText(const char *filename, std::string &outText)
 {
 	bool inGlobalBSA; // Set by VFS open() function.
 
@@ -220,11 +220,19 @@ bool INFFile::init(const char *filename)
 		}
 	}
 
-	this->name = filename;
+	outText.assign(reinterpret_cast<const char*>(srcPtr), src.getCount());
+	return true;
+}
 
-	// Assign the data (now decoded if it was encoded) to the text member exposed
-	// to the rest of the program.
-	std::string text(reinterpret_cast<char*>(srcPtr), src.getCount());
+bool INFFile::init(const char *filename)
+{
+	std::string text;
+	if (!INFFile::tryReadText(filename, text))
+	{
+		return false;
+	}
+
+	this->name = filename;
 
 	// Remove carriage returns (newlines are nicer to work with).
 	text = String::replace(text, "\r", "");

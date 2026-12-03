@@ -47,6 +47,7 @@ add_executable(rampage
     ${src}/Assets/ExeUnpacker.cpp
     ${src}/Assets/Compression.cpp
     ${src}/Assets/IMGFile.cpp
+    ${src}/Assets/INFFile.cpp
     ${src}/Assets/COLFile.cpp
     ${src}/Assets/VOCFile.cpp
     ${src}/Assets/TextureAsset.cpp
@@ -73,7 +74,7 @@ set(render_sources
     Rendering/RenderFrameSettings Rendering/RenderInitSettings Rendering/RenderMaterialUtils
     Rendering/RenderMeshInstance Rendering/RenderTextureUtils Rendering/Sdl2DSoft3DRenderBackend
     Rendering/SdlUiRenderer Rendering/SoftwareRenderer
-    Game/Options Math/BoundingBox Math/MathUtils Math/Matrix4 Math/Random Math/Rect Math/Vector2 Math/Vector3
+    Game/Options Math/ArenaMathUtils Math/BoundingBox Math/MathUtils Math/Matrix4 Math/Random Math/Rect Math/Vector2 Math/Vector3
     UI/Surface UI/UiDrawCommand Utilities/Platform Voxels/VoxelUtils World/ChunkUtils)
 foreach(source IN LISTS render_sources)
     target_sources(rampage PRIVATE "${src}/${source}.cpp")

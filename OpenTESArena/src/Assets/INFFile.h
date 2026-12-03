@@ -146,6 +146,8 @@ private:
 	// Ceiling data (height, box scale(?), etc.).
 	INFCeiling ceiling;
 public:
+	// Reads the original INF text, decoding it when it comes from GLOBAL.BSA.
+	static bool tryReadText(const char *filename, std::string &outText);
 	bool init(const char *filename);
 
 	Span<const INFVoxelTexture> getVoxelTextures() const;

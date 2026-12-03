@@ -1,24 +1,18 @@
 #include "Lighting.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <iterator>
 #include <limits>
 
 #include "../Assets/ExeUnpacker.h"
+#include "../Math/ArenaMathUtils.h"
 #include "components/utilities/Bytes.h"
 #include "components/vfs/manager.hpp"
 
 namespace
 {
     using namespace Rampage;
-
-    int distance(Int2 a, Int2 b)
-    {
-        const int x = std::abs(a.x - b.x), z = std::abs(a.y - b.y);
-        return std::max(x, z) + (std::min(x, z) >> 2);
-    }
 
     // G.EXE b7f3 shades walls and sprites in integer steps after the inner half of the radius.
     int wallShade(int d, int radius)
@@ -110,7 +104,7 @@ bool Rampage::SceneLighting::update(const Level &level, Int2 player, Int2 origin
     {
         fixtures.clear();
         for (const LevelLight &fixture : level.lights)
-            if (distance(player, fixture.position) < 2048) fixtures.push_back(fixture);
+            if (ArenaMathUtils::getApproximateEuclideanDistance(player, fixture.position) < 2048) fixtures.push_back(fixture);
         fixtureSector = sector;
     }
     active.insert(active.end(), fixtures.begin(), fixtures.end());
@@ -146,7 +140,7 @@ bool Rampage::SceneLighting::update(const Level &level, Int2 player, Int2 origin
                 for (int x = left; x <= right; ++x)
                 {
                     const Int2 point(x * step, z * step);
-                    const int d = distance(point, light.position);
+                    const int d = ArenaMathUtils::getApproximateEuclideanDistance(point, light.position);
                     if (d >= light.radius) continue;
                     const int index = ((z - origin.y * samples) & (size - 1)) * size + ((x - origin.x * samples) & (size - 1));
                     if (samples == 4)
@@ -179,6 +173,9 @@ int Rampage::SceneLighting::spriteShade(Int2 position) const
 {
     int shade = 12;
     for (const LevelLight &light : lights)
-        shade = std::min(shade, wallShade(distance(position, light.position), light.radius));
+    {
+        const int d = ArenaMathUtils::getApproximateEuclideanDistance(position, light.position);
+        shade = std::min(shade, wallShade(d, light.radius));
+    }
     return shade;
 }

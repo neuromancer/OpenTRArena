@@ -8,12 +8,14 @@
 #include <span>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 #include "../Assets/CFAFile.h"
 #include "../Assets/COLFile.h"
 #include "../Assets/Compression.h"
 #include "../Assets/DFAFile.h"
 #include "../Assets/IMGFile.h"
+#include "../Assets/INFFile.h"
 #include "../Math/MathUtils.h"
 #include "../Utilities/Platform.h"
 #include "components/utilities/Bytes.h"
@@ -24,17 +26,12 @@ namespace
 {
     using Data = std::span<const uint8_t>;
 
-    Buffer<std::byte> readFile(const std::string &name, bool *archived = nullptr)
+    Buffer<std::byte> readFile(const std::string &name)
     {
         Buffer<std::byte> bytes;
-        bool inArchive;
-        if (!VFS::Manager::get().readCaseInsensitive(name.c_str(), &bytes, &inArchive))
+        if (!VFS::Manager::get().readCaseInsensitive(name.c_str(), &bytes))
         {
             throw std::runtime_error("Cannot read " + name);
-        }
-        if (archived != nullptr)
-        {
-            *archived = inArchive;
         }
         return bytes;
     }
@@ -232,19 +229,11 @@ namespace
 
     void readDefinitions(Rampage::Level &level)
     {
-        bool archived;
-        const auto file = readFile(level.info, &archived);
-        std::string text(reinterpret_cast<const char *>(file.begin()), file.getCount());
-        if (archived)
-        {
-            constexpr uint8_t key[] = {0xEA, 0x7B, 0x4E, 0xBD, 0x19, 0xC9, 0x38, 0x99};
-            for (size_t i = 0; i < text.size(); ++i)
-            {
-                text[i] ^= static_cast<uint8_t>(i + key[i % 8]);
-            }
-        }
+        std::string text;
+        if (!INFFile::tryReadText(level.info.c_str(), text))
+            throw std::runtime_error("Cannot read " + level.info);
 
-        std::istringstream lines(text);
+        std::istringstream lines(std::move(text));
         std::string line, section;
         std::vector<std::string> flatNames;
         Rampage::Tile scratch{};

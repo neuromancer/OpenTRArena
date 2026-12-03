@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "Scene.h"
+#include "../Math/ArenaMathUtils.h"
 #include "../Math/MathUtils.h"
 
 namespace
@@ -28,13 +29,7 @@ namespace
         return {static_cast<int>(camera.x * Units), static_cast<int>(camera.y * Units)};
     }
 
-    // Retail 3d8b and 3da2 use an integer distance and 512 headings, with zero toward +Y.
-    int distance(Int2 a, Int2 b)
-    {
-        const int x = std::abs(a.x - b.x), y = std::abs(a.y - b.y);
-        return std::max(x, y) + (std::min(x, y) >> 2);
-    }
-
+    // Retail 3da2 uses 512 headings, with zero toward +Y.
     int bearing(Int2 from, Int2 to)
     {
         const Int2 delta = to - from;
@@ -398,7 +393,7 @@ std::optional<Int2> Rampage::ActorSystem::chooseWaypoint(const Level &level, con
     }
     for (const Int2 cell : waypoints)
     {
-        const int d = distance(here, cell);
+        const int d = ArenaMathUtils::getApproximateEuclideanDistance(here, cell);
         if (!clearSight(level, here, cell))
         {
             continue;
@@ -599,7 +594,7 @@ void Rampage::ActorSystem::moveEnemy(Level &level, Actor &actor, Int2 player, in
         --actor.cooldown;
     }
 
-    if (actor.waypoint && distance(actor.position, *actor.waypoint) <= 30)
+    if (actor.waypoint && ArenaMathUtils::getApproximateEuclideanDistance(actor.position, *actor.waypoint) <= 30)
     {
         actor.position = *actor.waypoint;
         actor.waypoint.reset();
@@ -738,7 +733,7 @@ void Rampage::ActorSystem::moveGroundEnemy(Level &level, Actor &actor, Int2 play
     default: break;
     }
 
-    if (actor.waypoint && distance(actor.position, *actor.waypoint) <= 20)
+    if (actor.waypoint && ArenaMathUtils::getApproximateEuclideanDistance(actor.position, *actor.waypoint) <= 20)
     {
         actor.position = *actor.waypoint;
         actor.waypoint.reset();
@@ -807,7 +802,7 @@ void Rampage::ActorSystem::step(Level &level, const Camera &camera, EncounterEve
     bool contact = false;
     for (Actor &actor : instances)
     {
-        const int range = distance(actor.position, player);
+        const int range = ArenaMathUtils::getApproximateEuclideanDistance(actor.position, player); // Retail 3d8b.
         if (actor.animation.currentStateIndex == Explosion)
         {
             actor.animation.update(Tick);
@@ -937,7 +932,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
     {
         const Actor &actor = instances[i];
         if (!actor.active || actor.animation.currentStateIndex != Live ||
-            distance(actor.position, player) > SightCells * Units)
+            ArenaMathUtils::getApproximateEuclideanDistance(actor.position, player) > SightCells * Units)
         {
             continue;
         }
