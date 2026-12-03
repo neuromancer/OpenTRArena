@@ -369,6 +369,13 @@ void TextRenderUtils::drawTextLine(const std::string_view line, const FontDefini
 	TextRenderUtils::drawTextLine(charIDs, fontDef, dstX, dstY, textColor, tabColorOverrideEntries, shadow, outBuffer);
 }
 
+void TextRenderUtils::drawText(std::string_view text, const FontDefinition &fontDef, Color textColor, const Palette *tabColorPalette,
+	TextAlignment alignment, int lineSpacing, Span2D<uint32_t> outBuffer)
+{
+	const Buffer<std::string_view> lines = TextRenderUtils::getTextLines(text);
+	TextRenderUtils::drawTextLines(lines, fontDef, 0, 0, textColor, tabColorPalette, alignment, lineSpacing, nullptr, false, outBuffer);
+}
+
 void TextRenderUtils::drawTextLines(Span<const std::string_view> textLines, const FontDefinition &fontDef, int dstX, int dstY,
 	Color textColor, const Palette *tabColorPalette, TextAlignment alignment, int lineSpacing, const TextRenderShadowInfo *shadow,
 	bool isCursorVisible, Span2D<uint32_t> outBuffer)

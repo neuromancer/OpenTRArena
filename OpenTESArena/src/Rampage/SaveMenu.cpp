@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iostream>
 
+#include "../UI/TextAlignment.h"
 #include "../UI/TextRenderUtils.h"
 
 namespace
@@ -16,10 +17,7 @@ namespace
     constexpr Color Ink(185, 202, 255), Highlight(45, 54, 100), Panel(9, 15, 44);
 }
 
-Rampage::SaveMenu::SaveMenu(fs::path directory) : directory(std::move(directory))
-{
-    if (!font.init("FONT.DAT")) throw std::runtime_error("Cannot load the retail save menu font");
-}
+Rampage::SaveMenu::SaveMenu(fs::path directory) : directory(std::move(directory)) {}
 
 int Rampage::SaveMenu::rowCount() const
 {
@@ -213,9 +211,11 @@ Rampage::SaveMenu::Result Rampage::SaveMenu::click(Int2 point, GameSession &game
     return Result::Stay;
 }
 
-void Rampage::SaveMenu::draw(Span2D<uint32_t> pixels) const
+void Rampage::SaveMenu::draw(Span2D<uint32_t> pixels, const FontDefinition &font) const
 {
-    const auto fill = [&](Rect rect, Color color) { TextRenderUtils::drawCursor(rect, color, pixels); };
+    const auto fill = [&](Rect rect, Color color) {
+        pixels.slice(rect.x, rect.y, rect.width, rect.height).fill(color.toRGBA());
+    };
     const auto label = [&](int x, int y, std::string_view str, int width) {
         while (!str.empty() && TextRenderUtils::getLinePixelWidth(str, font) > width) str.remove_suffix(1);
         TextRenderUtils::drawTextLine(str, font, x, y, Ink, nullptr, nullptr, pixels);
@@ -256,8 +256,11 @@ void Rampage::SaveMenu::draw(Span2D<uint32_t> pixels) const
     if (edit) fill(Rect(60, 92, 200, 11), selectText ? Highlight : Colors::Black);
     const std::string name = erase ? selectedSlot()->description : description;
     label(62, 94, edit && !selectText && name.size() < SaveDescriptionLength ? name + "_" : name, 197);
-    fill(Confirm, Highlight);
-    fill(Cancel, Highlight);
-    label(Confirm.x + 5, Confirm.y + 3, edit ? "Save" : erase ? "Delete" : "Overwrite", Confirm.width - 10);
-    label(Cancel.x + 5, Cancel.y + 3, "Cancel", Cancel.width - 10);
+    const auto button = [&](Rect bounds, std::string_view caption) {
+        fill(bounds, Highlight);
+        TextRenderUtils::drawText(caption, font, Ink, nullptr, TextAlignment::MiddleLeft, 0,
+                                  pixels.slice(bounds.x + 5, bounds.y, bounds.width - 10, bounds.height));
+    };
+    button(Confirm, edit ? "Save" : erase ? "Delete" : "Overwrite");
+    button(Cancel, "Cancel");
 }

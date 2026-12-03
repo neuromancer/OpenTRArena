@@ -106,4 +106,8 @@ namespace TextRenderUtils
 	void drawTextLines(Span<const std::string_view> textLines, const FontDefinition &fontDef, int dstX, int dstY,
 		Color textColor, const Palette *tabColorPalette, TextAlignment alignment, int lineSpacing, const TextRenderShadowInfo *shadow,
 		bool isCursorVisible, Span2D<uint32_t> outBuffer);
+
+	// Draws text aligned within the supplied portion of a texture.
+	void drawText(std::string_view text, const FontDefinition &fontDef, Color textColor, const Palette *tabColorPalette,
+		TextAlignment alignment, int lineSpacing, Span2D<uint32_t> outBuffer);
 }

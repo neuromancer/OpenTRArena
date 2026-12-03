@@ -5,6 +5,7 @@
 
 #include "../Assets/CIFFile.h"
 #include "../Assets/IMGFile.h"
+#include "../UI/TextAlignment.h"
 #include "../UI/TextRenderUtils.h"
 
 namespace
@@ -49,19 +50,14 @@ Rampage::Frame Rampage::loadMenu(const char *name, Palette *colors)
     return frame;
 }
 
-Rampage::Frame Rampage::makeVictoryMenu(const Level &level)
+Rampage::Frame Rampage::makeVictoryMenu(const Level &level, const FontDefinition &font)
 {
     Palette palette;
     Frame result = loadMenu("SCORE.MNU", &palette);
     Span2D<uint32_t> pixels(result.data(), ScreenWidth, ScreenHeight);
-    FontDefinition font;
-    if (!font.init("FONT.DAT")) throw std::runtime_error("Cannot load the retail score font");
-    const auto text = [&](int x, int y, const std::string &value, int color) {
-        TextRenderUtils::drawTextLine(value, font, x, y, palette[color], nullptr, nullptr, pixels);
-    };
     const auto &stats = level.actors.stats;
-    text(163, 4, std::to_string(level.number), 15);
-    text(226, 4, std::to_string(stats.score), 15);
+    TextRenderUtils::drawTextLine(std::to_string(level.number), font, 163, 4, palette[15], nullptr, nullptr, pixels);
+    TextRenderUtils::drawTextLine(std::to_string(stats.score), font, 226, 4, palette[15], nullptr, nullptr, pixels);
 
     // Score callback 4ce9 places W00..07 and E00..05 at their embedded offsets.
     constexpr Int2 labels[] = {{137,43},{137,68},{137,94},{137,120},{137,145},{137,172},{310,39},{310,66},
@@ -69,7 +65,8 @@ Rampage::Frame Rampage::makeVictoryMenu(const Level &level)
     const auto entry = [&](int index, const std::string &name, const std::string &value) {
         drawOverlay(pixels, palette, name);
         const auto pos = labels[index];
-        text(pos.x + 1 - TextRenderUtils::getLinePixelWidth(value, font), pos.y - 8, value, 0x70);
+        TextRenderUtils::drawText(value, font, palette[0x70], nullptr, TextAlignment::TopRight, 0,
+                                  pixels.slice(0, pos.y - 8, pos.x + 1, font.characterHeight));
     };
     for (size_t i = 0; i < stats.accuracy.size(); ++i)
     {
@@ -81,7 +78,7 @@ Rampage::Frame Rampage::makeVictoryMenu(const Level &level)
     return result;
 }
 
-Rampage::Frame Rampage::makeVtecMenu(const VtecParts &parts, bool showList)
+Rampage::Frame Rampage::makeVtecMenu(const VtecParts &parts, bool showList, const FontDefinition &font)
 {
     Palette colors;
     Frame frame = loadMenu("VTEC.MNU", &colors);
@@ -100,8 +97,6 @@ Rampage::Frame Rampage::makeVtecMenu(const VtecParts &parts, bool showList)
             "SMARTLINK INTERFACE", "PROTONIUM CRYSTALS", "CARBON LASER PACK", "PARTICLE PHASED INDUCER",
             "LIQUID NITROGEN PUMP", "LIQUID NITROGEN", "POWER COUPLINGS", "PLASMAGEN", "MAGNETIC SHIELDING ARRAY"
         };
-        FontDefinition font;
-        if (!font.init("FONT.DAT")) throw std::runtime_error("Cannot load the retail component list font");
         CIFFile tiles;
         if (!tiles.init("PART8X8.CIF")) throw std::runtime_error("Cannot load the retail component list frame");
         // Retail 515e opens this 168x136 dialog at (30,20), using the 3x3 tiles installed at 3a1f.
@@ -110,12 +105,14 @@ Rampage::Frame Rampage::makeVtecMenu(const VtecParts &parts, bool showList)
             for (int col = 0; col < 21; ++col)
                 drawIndexed(pixels, colors, 30 + col * 8, 20 + row * 8, 8, 8, tiles.getPixels(3 * slice(row, 16) + slice(col, 20)));
         TextRenderUtils::drawTextLine("V-TEC COMPONENTS", font, 66, 24, colors[14], nullptr, nullptr, pixels);
+        std::string list;
         for (size_t i = 0; i < names.size(); ++i)
         {
-            const auto line = std::to_string(i + 1) + " - " + names[i];
-            TextRenderUtils::drawTextLine(line, font, 35, 24 + static_cast<int>(i + 1) * (font.characterHeight + 1),
-                                          colors[parts.test(i) ? 4 : 8], nullptr, nullptr, pixels);
+            list += "\n\t"; // Leave the first row for the title. Each tab selects a palette index.
+            list += static_cast<char>(parts.test(i) ? 4 : 8);
+            list += std::to_string(i + 1) + " - " + names[i];
         }
+        TextRenderUtils::drawText(list, font, colors[8], &colors, TextAlignment::TopLeft, 1, pixels.slice(35, 24, 158, 128));
     }
     return frame;
 }

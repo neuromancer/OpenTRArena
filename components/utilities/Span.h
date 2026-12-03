@@ -430,6 +430,14 @@ public:
 		return this->viewHeight;
 	}
 
+	// Coordinates are relative to this view, including when it is already sliced.
+	Span2D<T> slice(int x, int y, int width, int height)
+	{
+		DebugAssert((x >= 0) && (width >= 0) && (x <= (this->viewWidth - width)));
+		DebugAssert((y >= 0) && (height >= 0) && (y <= (this->viewHeight - height)));
+		return Span2D<T>(this->data, this->width, this->height, this->viewX + x, this->viewY + y, width, height);
+	}
+
 	void set(int x, int y, const T &value)
 	{
 		DebugAssert(this->isValid());

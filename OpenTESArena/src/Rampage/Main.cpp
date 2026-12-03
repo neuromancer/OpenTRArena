@@ -31,6 +31,7 @@
 #include "../Rendering/RenderCamera.h"
 #include "../Rendering/RenderDrawCommand.h"
 #include "../Rendering/Renderer.h"
+#include "../UI/FontDefinition.h"
 #include "../UI/Surface.h"
 #include "../UI/UiDrawCommand.h"
 #include "../Utilities/Platform.h"
@@ -145,6 +146,7 @@ namespace
         Frame setup = loadMenu("SETUP.MNU");
         Frame slots = loadMenu("LOADSAVE.MNU");
         Frame panel; // Retail schematic, cinematic frame, or final score screen.
+        FontDefinition menuFont;
         std::optional<Cinematic> cinematic;
         unsigned completedCinematicFrames = 0;
         SaveMenu saveMenu;
@@ -155,7 +157,10 @@ namespace
         std::optional<int> startFloor;
         std::string message;
 
-        explicit Game(const fs::path &saves, bool unlockCheats = false) : saveMenu(saves), unlockCheatsAtLaunch(unlockCheats) {}
+        explicit Game(const fs::path &saves, bool unlockCheats = false) : saveMenu(saves), unlockCheatsAtLaunch(unlockCheats)
+        {
+            if (!menuFont.init("FONT.DAT")) throw std::runtime_error("Cannot load the retail menu font");
+        }
 
         void enterLevel()
         {
@@ -168,7 +173,7 @@ namespace
 
         void showSchematic(bool list)
         {
-            panel = makeVtecMenu(level->actors.stats.vtecParts, list);
+            panel = makeVtecMenu(level->actors.stats.vtecParts, list, menuFont);
             screen = list ? Screen::ComponentList : Screen::Schematic;
         }
 
@@ -192,7 +197,7 @@ namespace
                 newGame();
                 break;
             case Cinematic::Ending:
-                panel = makeVictoryMenu(*level);
+                panel = makeVictoryMenu(*level, menuFont);
                 screen = Screen::Victory;
                 message = "Meta-Node off-line";
                 break;
@@ -837,7 +842,7 @@ namespace
                     game.music.draw(pixels);
                     game.sound.draw(pixels);
                 }
-                else if (game.screen == Screen::Slots) game.saveMenu.draw(pixels);
+                else if (game.screen == Screen::Slots) game.saveMenu.draw(pixels, game.menuFont);
                 menuTexture.unlockTexels();
                 uploadedMenu = game.screen;
                 uploadedRevision = game.menuRevision();

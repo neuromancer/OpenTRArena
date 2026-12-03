@@ -18,14 +18,13 @@ namespace Rampage
         Result click(Int2 point, GameSession &game);
         void scroll(int rows);
         void text(std::string_view input);
-        void draw(Span2D<uint32_t> pixels) const;
+        void draw(Span2D<uint32_t> pixels, const FontDefinition &font) const;
         bool editing() const { return prompt == Prompt::Description; }
         unsigned revision = 0;
 
       private:
         enum class Prompt { Browse, Description, Overwrite, Delete };
         std::filesystem::path directory;
-        FontDefinition font;
         std::vector<SaveSlot> slots;
         Mode mode = Mode::Load;
         Prompt prompt = Prompt::Browse;
