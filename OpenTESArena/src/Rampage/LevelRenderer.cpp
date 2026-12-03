@@ -17,7 +17,11 @@
 namespace
 {
     using namespace Rampage;
-    using Quad = std::array<Double3, MeshUtils::VERTICES_PER_QUAD>;
+    struct Quad
+    {
+        std::array<Double3, MeshUtils::VERTICES_PER_QUAD> vertices;
+        double vTop = 0.0, vBottom = 1.0;
+    };
 
     void uploadMesh(Renderer &renderer, RenderMeshInstance &mesh, Span<const double> positions,
                     Span<const double> normals, Span<const double> texCoords, Span<const int32_t> indices)
@@ -52,9 +56,10 @@ namespace
         const int tileCount = static_cast<int>(level.tiles.size());
         const double ceiling = level.ceilingUnits / 100.0;
         std::map<std::pair<int, LitSurface>, std::vector<Quad>> faces;
-        const auto side = [&](int batch, double lx, double lz, double rx, double rz, double bottom, double top, LitSurface surface = LitSurface::TwoSided) {
+        const auto side = [&](int batch, double lx, double lz, double rx, double rz, double bottom, double top,
+                              LitSurface surface = LitSurface::TwoSided, double vTop = 0.0, double vBottom = 1.0) {
             faces[{batch, surface}].push_back(
-                {Double3(lx, top, lz), Double3(rx, top, rz), Double3(rx, bottom, rz), Double3(lx, bottom, lz)});
+                {{Double3(lx, top, lz), Double3(rx, top, rz), Double3(rx, bottom, rz), Double3(lx, bottom, lz)}, vTop, vBottom});
         };
         const auto wall = [&](int x, int y, double lx, double lz, double rx, double rz, LitSurface surface) {
             if (!level.contains(x, y)) return;
@@ -64,7 +69,11 @@ namespace
             if (type == ArenaVoxelType::Raised)
             {
                 const auto box = level.platform(x, y);
-                side(tileCount + tile, lx, lz, rx, rz, box.bottom, std::min(box.top, ceiling), surface);
+                const double top = std::min(box.top, ceiling);
+                if (top <= box.bottom) return;
+                const double fraction = (top - box.bottom) / (box.top - box.bottom);
+                side(tileCount + tile, lx, lz, rx, rz, box.bottom, top, surface,
+                     std::lerp(box.vBottom, box.vTop, fraction), box.vBottom);
             }
             else
             {
@@ -80,7 +89,7 @@ namespace
                 const int floor = level.floors[y * level.width + x] >> 8;
                 const double x1 = x + 1, z1 = y + 1;
                 const auto horizontal = [&](int tile, double h) {
-                    faces[{tile, LitSurface::Horizontal}].push_back({Double3(x, h, y), Double3(x1, h, y), Double3(x1, h, z1), Double3(x, h, z1)});
+                    faces[{tile, LitSurface::Horizontal}].push_back({{Double3(x, h, y), Double3(x1, h, y), Double3(x1, h, z1), Double3(x, h, z1)}});
                 };
                 if (type == ArenaVoxelType::Raised)
                 {
@@ -297,21 +306,22 @@ void Rampage::LevelRenderer::buildSurfaces(const Level &level)
             std::vector<double> positions, normals, uvs;
             std::vector<int32_t> indices;
             BoundingBox3D bounds;
-            bounds.init(faces[start][0], faces[start][0]);
+            bounds.init(faces[start].vertices[0], faces[start].vertices[0]);
             for (size_t i = start; i < std::min(start + quadsPerMesh, faces.size()); ++i)
             {
                 const Quad &quad = faces[i];
-                const auto normal = (quad[1] - quad[0]).cross(quad[2] - quad[0]).normalized();
-                for (const auto &p : quad)
+                const auto &vertices = quad.vertices;
+                const auto normal = (vertices[1] - vertices[0]).cross(vertices[2] - vertices[0]).normalized();
+                for (const auto &p : vertices)
                 {
                     positions.insert(positions.end(), {p.x, p.y, p.z});
                     normals.insert(normals.end(), {normal.x, normal.y, normal.z});
                     bounds.expandToInclude(p);
                 }
-                uvs.insert(uvs.end(), {0, 0, 1, 0, 1, 1, 0, 1});
+                uvs.insert(uvs.end(), {0, quad.vTop, 1, quad.vTop, 1, quad.vBottom, 0, quad.vBottom});
                 for (auto index : MeshUtils::DefaultQuadVertexIndices)
                 {
-                    indices.push_back(static_cast<int32_t>((i - start) * quad.size()) + index);
+                    indices.push_back(static_cast<int32_t>((i - start) * vertices.size()) + index);
                 }
             }
             auto &mesh = surfaceMeshes.emplace_back();

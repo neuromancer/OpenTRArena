@@ -70,6 +70,7 @@ namespace Rampage
     {
         int cap;
         double bottom, top;
+        double vTop, vBottom; // Vertical texture coordinates on the side faces.
     };
 
     struct Level

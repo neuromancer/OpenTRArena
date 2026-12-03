@@ -610,9 +610,13 @@ Rampage::RaisedPlatform Rampage::Level::platform(uint16_t word) const
     // Retail cedd uses the same raised-box fields as Arena. Default ceiling height is 100 units.
     constexpr int heights[] = {0, 12, 25, 37, 50, 62, 75, 87};
     constexpr int depths[] = {6, 13, 19, 25, 31, 38, 44, 50, 56, 63, 69, 75, 81, 88, 94, 100};
-    const int base = heights[(word >> 8) & 7] * boxScale / 256;
-    const int top = base + depths[(word >> 11) & 15] * boxScale / 256;
-    return {boxCaps[(word >> 4) & 15], base / 100.0, top / 100.0};
+    const int heightIndex = (word >> 8) & 7, depthIndex = (word >> 11) & 15;
+    const int base = heights[heightIndex] * boxScale / 256;
+    const int top = base + depths[depthIndex] * boxScale / 256;
+    // cf11 uses eight texture rows per base step and four per thickness step, independent of boxScale.
+    const int bottomRow = TileSize - 8 * heightIndex;
+    const int topRow = bottomRow - 4 * (depthIndex + 1);
+    return {boxCaps[(word >> 4) & 15], base / 100.0, top / 100.0, double(topRow) / TileSize, double(bottomRow) / TileSize};
 }
 
 int Rampage::Level::stairDirection(int x, int y) const
