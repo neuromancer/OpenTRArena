@@ -10,6 +10,7 @@
 #include "vulkan/vulkan.hpp"
 
 #include "RenderBackend.h"
+#include "../Math/Rect.h"
 
 #include "components/utilities/Buffer.h"
 #include "components/utilities/FlatMap.h"
@@ -298,7 +299,7 @@ private:
 	vk::Queue presentQueue;
 
 	vk::Extent2D swapchainExtent;
-	vk::Extent2D sceneViewExtent;
+	Rect sceneViewRect;
 	RenderInternalDimensionsFunc internalDimsFunc;
 	vk::Extent2D internalExtent;
 	vk::SwapchainKHR swapchain;

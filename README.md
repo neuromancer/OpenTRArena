@@ -2,7 +2,7 @@
 
 OpenTRArena is a native port of Bethesda Softworks’ 1993 DOS game **The Terminator: Rampage**, built on OpenTESArena. As a Resistance fighter sent back in time, you descend through 32 floors of the Cyberdyne complex to stop Skynet.
 
-The port plays the full retail CD release and the single-level DOS demo. Both editions use their original maps, sprites, menus, cinematics, sound effects, and AdLib score. Choose the classic software renderer with keyboard turning or Vulkan with mouselook.
+The port plays the full retail CD release and the single-level DOS demo. Both editions use their original maps, sprites, menus, cinematics, sound effects, and AdLib score. Classic mode uses keyboard turning and software rendering. It presents the original 320×200 picture at 4:3, as it appeared on a DOS monitor. Use `--modern` for widescreen Vulkan rendering and mouselook.
 
 ## Screenshots
 

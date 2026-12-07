@@ -165,7 +165,8 @@ void Sdl2DSoft3DRenderBackend::shutdown()
 
 void Sdl2DSoft3DRenderBackend::resize(int windowWidth, int windowHeight)
 {
-	SDL_RenderSetLogicalSize(this->renderer, windowWidth, windowHeight);
+	// Reset the drawing area without making SDL rescale mouse events on high-DPI windows.
+	SDL_RenderSetViewport(this->renderer, nullptr);
 
 	if (this->nativeTexture != nullptr)
 	{
@@ -466,13 +467,7 @@ void Sdl2DSoft3DRenderBackend::submitFrame(const RenderDrawCommandList &renderCo
 		this->renderer3D.submitFrame(renderCommandList, camera, frameSettings, outputBuffer);
 		SDL_UnlockTexture(this->gameWorldTexture);
 
-		const Int2 viewDims = this->window->getSceneViewDimensions();
-
-		SDL_Rect gameWorldDrawRect;
-		gameWorldDrawRect.x = 0;
-		gameWorldDrawRect.y = 0;
-		gameWorldDrawRect.w = viewDims.x;
-		gameWorldDrawRect.h = viewDims.y;
+		const SDL_Rect gameWorldDrawRect = this->window->getSceneViewRect().getSdlRect();
 		SDL_RenderCopy(this->renderer, this->gameWorldTexture, nullptr, &gameWorldDrawRect);
 	}
 

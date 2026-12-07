@@ -2938,8 +2938,7 @@ bool VulkanRenderBackend::initRendering(const RenderInitSettings &initSettings)
 		return false;
 	}
 
-	const Int2 sceneViewDims = window->getSceneViewDimensions();
-	this->sceneViewExtent = vk::Extent2D(sceneViewDims.x, sceneViewDims.y);
+	this->sceneViewRect = window->getSceneViewRect();
 
 	if (!TryCreateSwapchain(this->device, this->surface, surfaceFormat, presentMode, surfaceCapabilities, this->swapchainExtent,
 		this->graphicsQueueFamilyIndex, this->presentQueueFamilyIndex, &this->swapchain))
@@ -4095,7 +4094,7 @@ void VulkanRenderBackend::shutdown()
 
 		this->internalExtent = vk::Extent2D();
 		this->internalDimsFunc = nullptr;
-		this->sceneViewExtent = vk::Extent2D();
+		this->sceneViewRect = Rect();
 		this->swapchainExtent = vk::Extent2D();
 
 		this->presentQueue = nullptr;
@@ -4281,11 +4280,10 @@ void VulkanRenderBackend::resize(int windowWidth, int windowHeight)
 		return;
 	}
 
-	const Int2 sceneViewDims = this->window->getSceneViewDimensions();
 	const Int2 internalDims = this->internalDimsFunc(this->window);
 
 	this->swapchainExtent = vk::Extent2D(windowWidth, windowHeight);
-	this->sceneViewExtent = vk::Extent2D(sceneViewDims.x, sceneViewDims.y);
+	this->sceneViewRect = this->window->getSceneViewRect();
 	this->internalExtent = vk::Extent2D(internalDims.x, internalDims.y);
 
 	vk::SurfaceFormatKHR surfaceFormat;
@@ -5947,20 +5945,22 @@ void VulkanRenderBackend::submitFrame(const RenderDrawCommandList &renderCommand
 	this->commandBuffer.beginRenderPass(uiRenderPassBeginInfo, vk::SubpassContents::eInline);
 
 	// Conditionally clear UI framebuffer area depending on scene view.
+	const Rect &view = this->sceneViewRect;
+	const vk::Extent2D viewExtent(view.width, view.height);
 	vk::ClearRect uiClearRect;
 	uiClearRect.baseArrayLayer = 0;
 	uiClearRect.layerCount = 1;
 
-	if (!anySceneDrawCalls)
+	if (!anySceneDrawCalls || (viewExtent.width != this->swapchainExtent.width) || (view.y != 0))
 	{
 		uiClearRect.rect.offset = vk::Offset2D();
 		uiClearRect.rect.extent = vk::Extent2D(this->swapchainExtent.width, this->swapchainExtent.height);
 	}
-	else if (this->sceneViewExtent.height < this->swapchainExtent.height)
+	else if (viewExtent.height < this->swapchainExtent.height)
 	{
 		// Clear non-scene-view portion for classic mode interface.
-		uiClearRect.rect.offset = vk::Offset2D(0, this->sceneViewExtent.height);
-		uiClearRect.rect.extent = vk::Extent2D(this->swapchainExtent.width, this->swapchainExtent.height - this->sceneViewExtent.height);
+		uiClearRect.rect.offset = vk::Offset2D(0, viewExtent.height);
+		uiClearRect.rect.extent = vk::Extent2D(this->swapchainExtent.width, this->swapchainExtent.height - viewExtent.height);
 	}
 
 	if (uiClearRect.rect.extent.height > 0)
@@ -5989,13 +5989,14 @@ void VulkanRenderBackend::submitFrame(const RenderDrawCommandList &renderCommand
 	{
 		// Draw scene view into the UI.
 		vk::Viewport conversionViewport;
-		conversionViewport.width = static_cast<float>(this->sceneViewExtent.width);
-		conversionViewport.height = static_cast<float>(this->sceneViewExtent.height);
+		conversionViewport.x = static_cast<float>(view.x);
+		conversionViewport.y = static_cast<float>(view.y);
+		conversionViewport.width = static_cast<float>(view.width);
+		conversionViewport.height = static_cast<float>(view.height);
 		conversionViewport.minDepth = 0.0f;
 		conversionViewport.maxDepth = 1.0f;
 
-		vk::Rect2D conversionViewportScissor;
-		conversionViewportScissor.extent = this->sceneViewExtent;
+		const vk::Rect2D conversionViewportScissor(vk::Offset2D(view.x, view.y), viewExtent);
 
 		this->commandBuffer.setViewport(0, conversionViewport);
 		this->commandBuffer.setScissor(0, conversionViewportScissor);
@@ -6008,16 +6009,14 @@ void VulkanRenderBackend::submitFrame(const RenderDrawCommandList &renderCommand
 		// Fullscreen quad for scene view.
 		constexpr float conversionRectX = 0.0f;
 		constexpr float conversionRectY = 0.0f;
-		const float conversionRectWidth = static_cast<float>(this->sceneViewExtent.width);
-		const float conversionRectHeight = static_cast<float>(this->sceneViewExtent.height);
 		const float conversionVertexShaderPushConstants[] =
 		{
 			conversionRectX,
 			conversionRectY,
-			conversionRectWidth,
-			conversionRectHeight,
-			static_cast<float>(this->sceneViewExtent.width),
-			static_cast<float>(this->sceneViewExtent.height)
+			conversionViewport.width,
+			conversionViewport.height,
+			conversionViewport.width,
+			conversionViewport.height
 		};
 
 		this->commandBuffer.pushConstants<float>(uiPipelineLayout, vk::ShaderStageFlagBits::eVertex, 0, conversionVertexShaderPushConstants);

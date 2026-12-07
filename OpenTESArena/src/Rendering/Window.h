@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "../Math/Vector2.h"
@@ -34,6 +35,7 @@ struct Window
 	std::vector<RenderDisplayMode> displayModes; // Supported fullscreen display modes.
 	int letterboxMode; // Determines aspect ratio of the original UI (16:10, 4:3, etc.).
 	bool fullGameWindow; // Determines height of 3D frame buffer.
+	std::optional<Int2> fixedSceneResolution; // Base resolution for a scene presented inside the UI letterbox.
 
 	Window();
 	~Window();
@@ -55,10 +57,10 @@ struct Window
 	// Gets the letterbox aspect associated with the current letterbox mode.
 	double getLetterboxAspectRatio() const;
 
-	// The "view height" is the height in pixels for the visible game world. This depends on whether the whole screen
-	// is rendered or just the portion above the interface. The game interface is 53 pixels tall in 320x200.
+	// Scene dimensions before resolution scaling. The default view covers the window or the area above Arena's 53-pixel interface.
 	Int2 getSceneViewDimensions() const;
 	double getSceneViewAspectRatio() const;
+	Rect getSceneViewRect() const; // Destination in window pixels.
 
 	// For the "letterbox" part of the screen, scaled to fit the window using the given letterbox aspect.
 	Rect getLetterboxRect() const;

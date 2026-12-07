@@ -32,6 +32,7 @@
 #include "../Rendering/RenderCamera.h"
 #include "../Rendering/RenderDrawCommand.h"
 #include "../Rendering/Renderer.h"
+#include "../Rendering/RendererUtils.h"
 #include "../UI/FontDefinition.h"
 #include "../UI/Surface.h"
 #include "../UI/UiDrawCommand.h"
@@ -794,8 +795,9 @@ namespace
             : objectiveHintAvailable(modern)
         {
             const fs::path root = Platform::getBasePath();
-            options.setGraphics_ScreenWidth(960);
-            options.setGraphics_ScreenHeight(600);
+            const int presentedHeight = static_cast<int>(std::lround(ScreenHeight * RendererUtils::getTallPixelRatio(!modern)));
+            options.setGraphics_ScreenWidth(3 * ScreenWidth);
+            options.setGraphics_ScreenHeight(3 * presentedHeight);
             options.setGraphics_GraphicsAPI(static_cast<int>(RenderBackendType::Sdl2DSoft3D));
             options.setGraphics_ModernInterface(false);
             options.setGraphics_ResolutionScale(1.0);
@@ -822,21 +824,18 @@ namespace
                                          "time. Install them and rebuild.");
             }
 #endif
-            const int w = checking ? ScreenWidth : options.getGraphics_ScreenWidth();
-            const int h = checking ? ScreenHeight : options.getGraphics_ScreenHeight();
+            // Exercise the classic side bars in the same 16:10 window shape as the modern rendering check.
+            const int w = checking ? presentedHeight * ScreenWidth / ScreenHeight : options.getGraphics_ScreenWidth();
+            const int h = checking ? presentedHeight : options.getGraphics_ScreenHeight();
             const uint32_t flags = SDL_WINDOW_RESIZABLE | (vulkan ? SDL_WINDOW_VULKAN : 0);
-            if (!window.init(w, h, windowMode, flags, 0, true))
+            const int letterboxMode = modernInterface ? 0 : 1; // Upstream 16:10 and 4:3 UI layouts.
+            if (!window.init(w, h, windowMode, flags, letterboxMode, true))
             {
                 throw std::runtime_error(std::string("Could not open the game window: ") + SDL_GetError());
             }
             window.setTitle("The Terminator: Rampage");
-            const auto resolution = [this, vulkan]() {
-                if (vulkan || modernInterface)
-                {
-                    return options.getGraphics_ResolutionScale();
-                }
-                return ScreenHeight / static_cast<double>(std::max(1, window.getPixelDimensions().y));
-            };
+            if (!modernInterface) window.fixedSceneResolution = Int2(ScreenWidth, ScreenHeight);
+            const auto resolution = [this]() { return modernInterface ? options.getGraphics_ResolutionScale() : 1.0; };
             fs::path data = root / "data";
             if (vulkan && !fs::exists(data / "shaders/Basic.spv"))
             {
@@ -874,7 +873,7 @@ namespace
                 {
                     const Int2 size = notice->getDimensions();
                     const Rect bounds((ScreenWidth - size.x) / 2, 16, size.x, size.y);
-                    noticeElement = RenderElement2D(notice->get(), window.originalToNative(bounds));
+                    noticeElement = RenderElement2D(notice->get(), window.originalToNative(bounds), window.getLetterboxRect());
                     ui.addElements({&noticeElement, 1});
                 }
                 return ui;
@@ -889,6 +888,7 @@ namespace
                     levelGeneration = game.levelGeneration;
                 }
                 const Camera &c = game.camera;
+                // In classic mode the 320x200 view gains its 1.2x pixel height when presented, just like the HUD.
                 camera.init(Double3(c.x, c.elevation + 0.5, c.y), 90.0 - MathUtils::radToDeg(c.angle),
                             MathUtils::radToDeg(c.pitch), options.getGraphics_VerticalFOV(), window.getSceneViewAspectRatio(), 1.0);
                 const bool showCrosshair = game.showCrosshair && game.screen == Screen::Level;
@@ -1195,19 +1195,15 @@ namespace
                 else if ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.button == SDL_BUTTON_LEFT)
                 {
                     const bool down = e.type == SDL_MOUSEBUTTONDOWN;
+                    const double scale = display.window.getLogicalToPixelScale();
+                    const Int2 pixel(static_cast<int>(e.button.x * scale), static_cast<int>(e.button.y * scale));
                     if (game.screen == Screen::Level)
                     {
-                        if (focused) input.mouseButton(game, down);
+                        if (focused && (!down || display.window.getSceneViewRect().contains(pixel))) input.mouseButton(game, down);
                     }
-                    else if (down)
+                    else if (down && display.window.letterboxContains(pixel))
                     {
-                        const double scale = display.window.getLogicalToPixelScale();
-                        const Int2 pixel(static_cast<int>(e.button.x * scale), static_cast<int>(e.button.y * scale));
-                        if (display.window.letterboxContains(pixel))
-                        {
-                            const Int2 point = display.window.nativeToOriginal(pixel);
-                            game.click(point);
-                        }
+                        game.click(display.window.nativeToOriginal(pixel));
                     }
                 }
                 if (!focused || game.screen != Screen::Level) input = {};
@@ -1271,6 +1267,16 @@ namespace
     void checkScreenshot(Display &display, Game &game, const Surface &original, const fs::path &directory)
     {
         const auto src = original.getPixels();
+        if (!display.modernInterface)
+        {
+            const Rect canvas = display.window.getLetterboxRect();
+            if (canvas.x <= 0 || std::abs(3 * canvas.width - 4 * canvas.height) > 3)
+                throw std::runtime_error("Classic picture did not fit the 16:10 test window at 4:3");
+            for (int y = 0; y < src.getHeight(); ++y)
+                for (int x = 0; x < src.getWidth(); ++x)
+                    if (!canvas.contains({x, y}) && src.get(x, y) != Colors::Black.toRGBA())
+                        throw std::runtime_error("Classic scene or HUD drew into the display margins");
+        }
         const auto matchesOriginal = [&]() {
             const Surface shown = display.renderer.getScreenshot();
             if (!shown.get()) throw std::runtime_error("Could not read the screenshot confirmation frame");
@@ -1311,14 +1317,15 @@ namespace
         }
         const auto src = image.getPixels();
         if (!screenshotDir.empty()) checkScreenshot(display, game, image, screenshotDir);
+        const Rect canvas = display.window.getLetterboxRect();
         std::vector<uint32_t> result;
         result.reserve(ScreenWidth * ScreenHeight);
         for (int y = 0; y < ScreenHeight; ++y)
         {
             for (int x = 0; x < ScreenWidth; ++x)
             {
-                result.push_back(src.get((2 * x + 1) * src.getWidth() / (2 * ScreenWidth),
-                                         (2 * y + 1) * src.getHeight() / (2 * ScreenHeight)));
+                result.push_back(src.get(canvas.x + (2 * x + 1) * canvas.width / (2 * ScreenWidth),
+                                         canvas.y + (2 * y + 1) * canvas.height / (2 * ScreenHeight)));
             }
         }
         return result;
@@ -2272,8 +2279,8 @@ namespace
             throw std::runtime_error("Menu differs from the retail artwork");
         }
 
-        const Rect &button = MainButtons[NewGame].bounds;
-        game.click({button.x + 1, button.y + 1});
+        const Rect button = display.window.originalToNative(MainButtons[NewGame].bounds);
+        game.click(display.window.nativeToOriginal(button.getCenter()));
         const int briefing = checkClips(game, display, {"INTXT03.IMG", "INTXT04.IMG", "INTXT05.IMG"});
         if (game.screen != Screen::Level) throw std::runtime_error("Briefing did not start the level");
         std::cout << "Opening verified (" << intro << " intro scenes, " << briefing << " briefing cards)\n";

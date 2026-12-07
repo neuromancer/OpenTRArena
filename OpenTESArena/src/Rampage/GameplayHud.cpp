@@ -432,13 +432,14 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
     // Use the engine's classic pixel scale, anchoring each group to its viewport edge after resize.
     elements.clear();
     const Rect canvas = window.getLetterboxRect();
-    const Int2 size = window.getPixelDimensions();
-    const int right = size.x - canvas.getRight(), bottom = size.y - canvas.getBottom();
+    const Rect viewport = window.getSceneViewRect();
+    const int left = viewport.x - canvas.x, top = viewport.y - canvas.y;
+    const int right = viewport.getRight() - canvas.getRight(), bottom = viewport.getBottom() - canvas.getBottom();
     const auto add = [&](const ScopedUiTextureRef &texture, Int2 at, int dx, int dy) {
         Rect dest = window.originalToNative(Rect(at.x, at.y, texture.getWidth(), texture.getHeight()));
         dest.x += dx;
         dest.y += dy;
-        elements.emplace_back(texture.get(), dest);
+        elements.emplace_back(texture.get(), dest, viewport.containsInclusive(dest) ? Rect() : viewport);
     };
     const auto &gun = actors.weapon;
     const auto &art = getWeaponArt(gun.type, pal);
@@ -457,7 +458,7 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
     if (showCrosshair)
     {
         const Rect scaled = window.originalToNative(Rect(0, 0, crosshair.getWidth(), crosshair.getHeight()));
-        elements.emplace_back(crosshair.get(), Rect(size / 2, scaled.width, scaled.height));
+        elements.emplace_back(crosshair.get(), Rect(viewport.getCenter(), scaled.width, scaled.height));
     }
 
     ScannerView view{std::nullopt, -1, 0};
@@ -501,19 +502,19 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         scanner.unlockTexels();
         lastScanner = view;
     }
-    add(readouts, {0, 0}, -canvas.x, -canvas.y);
+    add(readouts, {0, 0}, left, top);
     if (showObjectiveHint && !objectiveCells.empty() && stats.health > 0 && actors.victoryTicks < 0 &&
         updateObjectiveHint(level, camera))
-        add(objectiveHint, {(ScreenWidth - objectiveHint.getWidth()) / 2, 1}, 0, -canvas.y);
-    add(vitals, {0, VitalsY}, -canvas.x, bottom);
+        add(objectiveHint, {(ScreenWidth - objectiveHint.getWidth()) / 2, 1}, 0, top);
+    add(vitals, {0, VitalsY}, left, bottom);
     add(scanner, {ScannerX, ScannerY}, right, bottom);
     add(art.name, {311 - art.name.getWidth(), 189}, right, bottom);
     if (stats.cheats.fullMap)
     {
         drawFullMap(level, camera);
-        add(fullMap, {ScreenWidth - fullMap.getWidth(), 0}, right, -canvas.y);
+        add(fullMap, {ScreenWidth - fullMap.getWidth(), 0}, right, top);
     }
     if (state.hitFlashSeconds > 0.0)
-        elements.emplace_back(hitFlash.get(), Rect(0, 0, size.x, size.y));
+        elements.emplace_back(hitFlash.get(), viewport);
     return elements;
 }

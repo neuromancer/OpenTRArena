@@ -213,6 +213,11 @@ double Window::getLetterboxAspectRatio() const
 
 Int2 Window::getSceneViewDimensions() const
 {
+	if (this->fixedSceneResolution.has_value())
+	{
+		return *this->fixedSceneResolution;
+	}
+
 	constexpr double classicViewHeightRatio = static_cast<double>(ArenaRenderUtils::SCENE_VIEW_HEIGHT) / ArenaRenderUtils::SCREEN_HEIGHT_REAL;
 
 	const Int2 windowDims = this->getPixelDimensions();
@@ -225,6 +230,17 @@ double Window::getSceneViewAspectRatio() const
 {
 	const Int2 viewDims = this->getSceneViewDimensions();
 	return static_cast<double>(viewDims.x) / static_cast<double>(viewDims.y);
+}
+
+Rect Window::getSceneViewRect() const
+{
+	if (this->fixedSceneResolution.has_value())
+	{
+		return this->getLetterboxRect();
+	}
+
+	const Int2 dims = this->getSceneViewDimensions();
+	return Rect(0, 0, dims.x, dims.y);
 }
 
 Rect Window::getLetterboxRect() const
