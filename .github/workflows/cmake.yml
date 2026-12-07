@@ -70,7 +70,10 @@ jobs:
           if [[ "$TARGET" == macos-* || "$TARGET" == windows-* ]]; then
             packaging/build-sdl2.sh
             prefix="$PWD/build/sdl"
-            if [[ "$TARGET" == windows-* ]]; then prefix=$(cygpath -m "$prefix"); fi
+            if [[ "$TARGET" == windows-* ]]; then
+              export PATH="$prefix/bin:$PATH"
+              prefix=$(cygpath -m "$prefix")
+            fi
             export SDL2DIR="$prefix"
           fi
           if [[ "$TARGET" == macos-* ]]; then
