@@ -16,7 +16,7 @@ Three floors of the retail campaign, captured in Vulkan mode. Select an image to
 
 Download the ZIP for Windows x86-64, Linux x86-64, or macOS (Apple Silicon or Intel) and extract it into a writable folder. You can also build the executable yourself. [Download the latest release](https://github.com/neuromancer/OpenTRArena/releases/latest) · [Build from source](#build-from-source)
 
-Insert or mount your full PC CD, or copy its files into `gamedata/full/` beside the executable. For the demo, put its own `GLOBAL.BSA` and `DEMO.MIF` in `gamedata/demo/`. Launch with `./rampage` on macOS and Linux or `.\rampage.exe` on Windows. Add `--modern` for Vulkan and mouselook.
+Insert or mount your full PC CD, or copy its files into `gamedata/full/` beside the executable. For the demo, put its own `GLOBAL.BSA` and `DEMO.MIF` in `gamedata/demo/`. Launch with `./rampage` on macOS and Linux or `.\rampage.exe` on Windows. The launcher can detect the game data or let you choose its directory, switch to fullscreen or Vulkan, and edit controls. Select **Start game** to save those choices and play.
 
 Rampage detects the edition from the game files. If both editions are in their standard folders, retail starts by default. Launching from the folder containing `DEMO.MIF` starts the demo. Choose **New Game** to enter its single floor with the Beretta, Uzi, and SPAS-12. The demo displays its original notice when you select a save or load option.
 
@@ -48,7 +48,11 @@ In the full game, choose a difficulty and select **New Game** to play the briefi
 
 ## Controls
 
-| Input | Action |
+In the launcher, open **Keyboard and mouse** and click a binding to replace or remove it. Select **+** for an alternate binding. The **Controller** tab lets you assign buttons and axes, invert a stick, and calibrate a joystick. The diagrams also cover Steam Deck and Steam Controller. Choose **Start game** to save changes or **Cancel** to discard them.
+
+Bindings apply during gameplay in both renderers. The menus, Escape, screenshot and fullscreen shortcuts, and retail cheat chords use their original keys. Direct launches also read the saved bindings from SDL’s per-user `OpenTRArena/controls/controls.cfg`.
+
+| Default input | Action |
 | --- | --- |
 | W / S or ↑ / ↓ | Walk forward or backward |
 | A / D | Strafe left or right |
@@ -82,6 +86,8 @@ Press **Cmd+S** or **Ctrl+S** to save a numbered PNG such as `OpenTRArena-00000.
 
 | Option | Effect |
 | --- | --- |
+| `--launcher` | Open game settings and the binding editor. This is the default when launched without arguments. |
+| `--play` | Start directly with the saved bindings and normal game-data detection |
 | `--modern` | Use Vulkan at window resolution, capture the mouse for horizontal and vertical look, and show the objective arrow |
 | `--fullscreen` | Start in borderless fullscreen at the desktop resolution with either renderer |
 | `@N` | Start **New Game** on retail floor N, from 1 to 32. For example, `./build/rampage --modern @16` opens the Security Labs after the briefing. The demo uses floor 4. |
@@ -94,12 +100,15 @@ The original unlock also works during play. Hold **R + G + K + O** together, the
 
 ## Build from source
 
-Use CMake 3.21 or newer, C and C++20 compilers, and the SDL2, OpenAL, and libpng 1.6 development libraries. For modern mode, install Vulkan headers and the loader before configuring. On macOS, the Homebrew packages are `cmake sdl2 openal-soft libpng vulkan-loader molten-vk`. CMake downloads a pinned copy of libADLMIDI on its first configure.
+Use CMake 3.21 or newer, C and C++20 compilers, and the SDL2, OpenAL and libpng 1.6 development libraries. The shared Slint launcher needs Rust 1.92 or newer. On Linux, also install pkg-config and the Fontconfig, D-Bus and XKB development packages. Vulkan mode needs Vulkan headers and the loader. On macOS, the Homebrew packages are `cmake ninja sdl2 openal-soft libpng vulkan-headers vulkan-loader molten-vk`.
 
 ```sh
+git submodule update --init sdl2-re
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
+
+CMake downloads pinned versions of libADLMIDI, Slint, and Native File Dialog Extended. To build the game and use existing bindings without installing Rust, configure with `-DSDL2_RE_LAUNCHER=OFF`. Release builds use the shared Ninja build script on Windows, Linux and macOS. [Shared launcher and build support](https://github.com/neuromancer/sdl2-re)
 
 To check a build with the game data it detects, run either command below. The first uses SDL’s headless driver. The second also checks Vulkan rendering and mouselook.
 
@@ -118,4 +127,4 @@ The retail check loads all 32 floors, collects all 14 components, verifies save 
 
 ## License
 
-OpenTRArena’s source code is distributed under the [MIT license](LICENSE.txt). OpenAI Codex and Anthropic Claude were used during the reconstruction.
+OpenTRArena’s own source uses the [MIT license](LICENSE.txt). The shared input library and Slint launcher use GPL-3.0. Release packages include their licenses and controller artwork notices. OpenAI Codex and Anthropic Claude were used during the reconstruction.

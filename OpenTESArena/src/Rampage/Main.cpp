@@ -17,6 +17,7 @@
 #include <png.h>
 #include "SDL.h"
 #include "Cinematic.h"
+#include "Controls.h"
 #include "GameData.h"
 #include "GameplayHud.h"
 #include "LevelRenderer.h"
@@ -990,6 +991,8 @@ namespace
 
     struct GameplayInput
     {
+        explicit GameplayInput(const sdl2re::Bindings &bindings = defaultControls()) : controls(bindings) {}
+        sdl2re::InputState controls;
         std::bitset<SDL_NUM_SCANCODES> held;
         std::optional<std::chrono::steady_clock::time_point> ctrlPressed;
         bool waiting = false, ctrlFiring = false, mouseFiring = false;
@@ -1021,10 +1024,33 @@ namespace
             }
         }
 
-        bool handle(Game &game, SDL_Scancode code, bool down)
+        void clear()
         {
-            if (code <= SDL_SCANCODE_UNKNOWN || code >= SDL_NUM_SCANCODES) return false;
-            const bool hadCtrl = ctrlDown();
+            held.reset();
+            controls.clear();
+            cancelCtrlFire();
+            waiting = mouseFiring = false;
+        }
+
+        void command(Game &game, int key, bool down)
+        {
+            if (game.screen != Screen::Level) return;
+            if (key == UseOrFire) mouseButton(game, down);
+            else if (key == SDLK_LCTRL)
+            {
+                if (down && mouseFiring) ctrlFiring = true;
+                else if (down) ctrlPressed = std::chrono::steady_clock::now();
+                else
+                {
+                    if (ctrlPressed) game.fire();
+                    cancelCtrlFire();
+                }
+            }
+            else if (down) game.key(key);
+        }
+
+        bool cheatKey(Game &game, SDL_Scancode code, bool down)
+        {
             held.set(code, down);
             const bool ctrl = ctrlDown();
             // Retail 0ba9 polls the physical scan codes. After accepting a chord it waits for Ctrl and O to be up.
@@ -1032,11 +1058,6 @@ namespace
             {
                 waiting = ctrl || held[SDL_SCANCODE_O];
                 return true;
-            }
-            if (ctrl && !hadCtrl)
-            {
-                if (mouseFiring) ctrlFiring = true;
-                else ctrlPressed = std::chrono::steady_clock::now();
             }
             auto &stats = game.level->actors.stats;
             auto &cheats = stats.cheats;
@@ -1058,18 +1079,25 @@ namespace
                     stats.accessThrough = std::max(stats.accessThrough, game.level->number);
                     game.touchingStair = false;
                 }
-                else return code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL;
+                else return false;
                 cancelCtrlFire();
                 waiting = true;
                 return true;
             }
-            if (hadCtrl && !ctrl)
+            return false;
+        }
+
+        void handle(Game &game, SDL_Scancode code, bool down, SDL_Keycode key = SDLK_UNKNOWN, Uint16 modifiers = 0)
+        {
+            if (code <= SDL_SCANCODE_UNKNOWN || code >= SDL_NUM_SCANCODES) return;
+            if (cheatKey(game, code, down))
             {
-                if (ctrlPressed) game.fire(); // A tap without a shortcut.
-                cancelCtrlFire();
-                return true;
+                controls.clear();
+                mouseFiring = false;
+                return;
             }
-            return code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL;
+            if (key == SDLK_ESCAPE && down) { game.key(key); return; }
+            controls.key({code, key, modifiers, 0}, down, [&](int action, bool pressed) { command(game, action, pressed); });
         }
 
         bool triggerHeld(Game &game, std::chrono::steady_clock::time_point now)
@@ -1086,7 +1114,7 @@ namespace
         }
     };
 
-    void play(Game &game, bool modern, RenderWindowMode windowMode)
+    void play(Game &game, bool modern, RenderWindowMode windowMode, const sdl2re::Bindings &bindings)
     {
         Display display(modern, false, windowMode);
         game.freeLook = display.modernInterface;
@@ -1099,7 +1127,12 @@ namespace
         bool focused = (SDL_GetWindowFlags(display.window.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
         bool captured = false;
         bool cursorVisible = true;
-        GameplayInput input;
+        GameplayInput input(bindings);
+        sdl2re::JoystickReader joystick;
+        joystick.use_raw(bindings.source == SDL_PAD_SOURCE_JOYSTICK);
+        joystick.start();
+        std::array<bool, SDL_PAD_CONTROLS> lastButtons{};
+        const auto command = [&](int action, bool down) { input.command(game, action, down); };
         SDL_Scancode screenshotKey = SDL_SCANCODE_UNKNOWN;
         bool enteringText = false;
         SDL_StopTextInput();
@@ -1154,15 +1187,20 @@ namespace
                     }
                     if (!down && scan == screenshotKey) screenshotKey = SDL_SCANCODE_UNKNOWN;
                     const bool modifier = key == SDLK_LGUI || key == SDLK_RGUI || key == SDLK_LCTRL || key == SDLK_RCTRL;
-                    if (wasPlaying && scan == SDL_SCANCODE_EQUALS) key = SDLK_EQUALS;
-                    if (wasPlaying && scan == SDL_SCANCODE_MINUS) key = SDLK_MINUS;
-                    const bool consumed = wasPlaying && !e.key.repeat && input.handle(game, scan, down);
-                    if (focused && down && !modifier && !consumed && (!e.key.repeat || (game.screen == Screen::Slots &&
+                    if (wasPlaying)
+                    {
+                        if (!e.key.repeat) input.handle(game, scan, down, key, e.key.keysym.mod);
+                    }
+                    else if (focused && down && !modifier && (!e.key.repeat || (game.screen == Screen::Slots &&
                         (key == SDLK_UP || key == SDLK_DOWN || key == SDLK_BACKSPACE)))) game.key(key);
                 }
                 else if (e.type == SDL_TEXTINPUT && enteringText)
                 {
                     if (screenshotKey == SDL_SCANCODE_UNKNOWN || SDL_strcasecmp(e.text.text, "s") != 0) game.saveMenu.text(e.text.text);
+                }
+                else if (e.type == SDL_MOUSEWHEEL && wasPlaying && !input.waiting)
+                {
+                    input.controls.wheel(e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y, command);
                 }
                 else if (e.type == SDL_MOUSEWHEEL && game.screen == Screen::Slots)
                 {
@@ -1192,21 +1230,22 @@ namespace
                 {
                     display.mouseLook(game.camera, Int2(e.motion.xrel, e.motion.yrel));
                 }
-                else if ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.button == SDL_BUTTON_LEFT)
+                else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP)
                 {
                     const bool down = e.type == SDL_MOUSEBUTTONDOWN;
                     const double scale = display.window.getLogicalToPixelScale();
                     const Int2 pixel(static_cast<int>(e.button.x * scale), static_cast<int>(e.button.y * scale));
                     if (game.screen == Screen::Level)
                     {
-                        if (focused && (!down || display.window.getSceneViewRect().contains(pixel))) input.mouseButton(game, down);
+                        if (focused && !input.waiting && (!down || display.window.getSceneViewRect().contains(pixel)))
+                            input.controls.mouse(e.button.button, down, command);
                     }
-                    else if (down && display.window.letterboxContains(pixel))
+                    else if (down && e.button.button == SDL_BUTTON_LEFT && display.window.letterboxContains(pixel))
                     {
                         game.click(display.window.nativeToOriginal(pixel));
                     }
                 }
-                if (!focused || game.screen != Screen::Level) input = {};
+                if (!focused || game.screen != Screen::Level) input.clear();
                 syncMouse();
                 if (!wasPlaying && focused && game.screen == Screen::Level) last = std::chrono::steady_clock::now();
                 const bool editing = focused && game.screen == Screen::Slots && game.saveMenu.editing();
@@ -1217,6 +1256,20 @@ namespace
                     enteringText = editing;
                 }
             }
+            joystick.update();
+            const auto pad = joystick.snapshot(bindings.slot, bindings.source);
+            const bool playing = focused && game.screen == Screen::Level;
+            input.controls.controller(pad, command, playing && !input.waiting);
+            if (playing && game.screen != Screen::Level) input.clear();
+            if (!playing && focused && game.screen != Screen::Level)
+            {
+                const int first = pad.mapped ? 0 : SDL_PAD_STICK_BUTTON;
+                if (pad.held[first] && !lastButtons[first]) game.key(SDLK_RETURN);
+                else if (pad.held[first + 1] && !lastButtons[first + 1]) game.key(SDLK_ESCAPE);
+                else if (pad.mapped && pad.held[12] && !lastButtons[12]) game.key(SDLK_UP);
+                else if (pad.mapped && pad.held[13] && !lastButtons[13]) game.key(SDLK_DOWN);
+            }
+            lastButtons = pad.held;
             if (savedVolumeRevision != game.volumeRevision)
             {
                 display.options.setAudio_MusicVolume(game.music.gain());
@@ -1243,20 +1296,25 @@ namespace
             else if (focused && game.screen == Screen::DefeatFlash) game.updateLevel(elapsed);
             else if (game.screen == Screen::Level && focused && !input.waiting)
             {
-                const uint8_t *keys = SDL_GetKeyboardState(nullptr);
-                const auto held = [&](SDL_Scancode code) { return code != screenshotKey && keys[code]; };
-                game.camera.angle += (held(SDL_SCANCODE_RIGHT) - held(SDL_SCANCODE_LEFT)) * 2.4 * dt;
-                const int forward =
-                    (held(SDL_SCANCODE_W) || held(SDL_SCANCODE_UP)) - (held(SDL_SCANCODE_S) || held(SDL_SCANCODE_DOWN));
-                const int sideways = held(SDL_SCANCODE_D) - held(SDL_SCANCODE_A);
-                const double speed =
-                    dt * (held(SDL_SCANCODE_LSHIFT) ? 4.0 : 2.3) / std::max(1.0, std::hypot(forward, sideways));
+                const auto movement = [&](int positive, int negative, ControlAxis axis) {
+                    return std::clamp(input.controls.held(positive) - input.controls.held(negative) + input.controls.axis(axis), -1.0f, 1.0f);
+                };
+                game.camera.angle += movement(SDLK_RIGHT, SDLK_LEFT, TurnAxis) * 2.4 * dt;
+                if (game.freeLook)
+                {
+                    const double limit = MathUtils::degToRad(display.options.getInput_CameraPitchLimit());
+                    turnCamera(game.camera, 0.0, -input.controls.axis(LookAxis) * 2.4 * dt, limit);
+                }
+                const double forward = movement(SDLK_w, SDLK_s, WalkAxis);
+                const double sideways = movement(SDLK_d, SDLK_a, StrafeAxis);
+                const double speed = dt * (input.controls.held(SDLK_LSHIFT) ? 4.0 : 2.3) /
+                                     std::max(1.0, std::hypot(forward, sideways));
                 const Double2 before(game.camera.x, game.camera.y);
                 game.movePlayer(forward * speed, sideways * speed);
                 const bool walking = before != Double2(game.camera.x, game.camera.y);
                 const bool triggerHeld = input.triggerHeld(game, now);
                 game.updateLevel(std::min(elapsed, 0.25), walking, triggerHeld);
-                if (game.screen != Screen::Level) input = {};
+                if (game.screen != Screen::Level) input.clear();
             }
             syncMouse();
             display.present(game, now);
@@ -2299,9 +2357,17 @@ namespace
             throw std::runtime_error("Opening HUD lacks the retail health, armor or map marker");
         }
 
-        game.key(SDLK_i);
+        auto bindings = defaultControls();
+        bindings.assignKey(bindings.code("crosshair"), 0, {"p"});
+        GameplayInput rebound(bindings);
+        rebound.handle(game, SDL_SCANCODE_I, true);
+        rebound.handle(game, SDL_SCANCODE_I, false);
+        if (game.showCrosshair) throw std::runtime_error("Old crosshair binding is still active");
+        rebound.handle(game, SDL_SCANCODE_P, true);
+        rebound.handle(game, SDL_SCANCODE_P, false);
         const auto withCrosshair = captureView(display, game);
-        game.key(SDLK_i);
+        rebound.handle(game, SDL_SCANCODE_P, true);
+        rebound.handle(game, SDL_SCANCODE_P, false);
         int marks = 0;
         for (int i = 0; i < ScreenWidth * ScreenHeight; ++i)
         {
@@ -2542,12 +2608,19 @@ int main(int argc, char **argv)
         fs::path path, saves;
         std::optional<int> startFloor;
         bool check = false, modern = false, unlockCheats = false;
+#ifdef RAMPAGE_LAUNCHER
+        bool launcher = argc == 1;
+#else
+        bool launcher = false;
+#endif
         auto windowMode = RenderWindowMode::Window;
-        constexpr char Usage[] = "Usage: rampage [--modern] [--fullscreen] [--cheats] [--check] [--saves-dir DIR] [@N] [game data directory]";
+        constexpr char Usage[] = "Usage: rampage [--launcher | --play] [--modern] [--fullscreen] [--cheats] [--check] [--saves-dir DIR] [@N] [game data directory]";
         for (int i = 1; i < argc; ++i)
         {
             const std::string_view arg(argv[i]);
-            if (arg == "--check")
+            if (arg == "--launcher") launcher = true;
+            else if (arg == "--play") launcher = false;
+            else if (arg == "--check")
             {
                 check = true;
             }
@@ -2572,6 +2645,10 @@ int main(int argc, char **argv)
             else if (arg == "--help")
             {
                 std::cout << Usage << "\n"
+#ifdef RAMPAGE_LAUNCHER
+                             "  --launcher  Open the launcher and control editor (default without arguments).\n"
+#endif
+                             "  --play     Start the game directly.\n"
                              "  --modern   Use Vulkan with mouselook and show the objective arrow.\n"
                              "  --fullscreen   Start in borderless fullscreen at the desktop resolution.\n"
                              "  --cheats   Unlock the Ctrl+1 through Ctrl+5 shortcuts in new and loaded games.\n"
@@ -2596,6 +2673,22 @@ int main(int argc, char **argv)
             else
             {
                 throw std::runtime_error(Usage);
+            }
+        }
+        auto bindings = defaultControls();
+        if (!check)
+        {
+            const auto file = sdl2re::preferenceFile("OpenTRArena", "controls");
+            bindings.load(file);
+            if (launcher)
+            {
+#ifdef RAMPAGE_LAUNCHER
+                bool fullscreen = windowMode == RenderWindowMode::BorderlessFullscreen;
+                if (!launchSettings(bindings, file, path, modern, fullscreen)) return EXIT_SUCCESS;
+                windowMode = fullscreen ? RenderWindowMode::BorderlessFullscreen : RenderWindowMode::Window;
+#else
+                throw std::runtime_error("Build with SDL2_RE_LAUNCHER=ON to open the control editor");
+#endif
             }
         }
         const auto data = findGameData(path);
@@ -2647,7 +2740,7 @@ int main(int argc, char **argv)
         else
         {
             game->startFloor = startFloor;
-            play(*game, modern, windowMode);
+            play(*game, modern, windowMode, bindings);
         }
         SDL_Quit();
         return EXIT_SUCCESS;

@@ -2,71 +2,86 @@ name: CMake
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  push:
+    branches: [main]
+    paths:
+      - sdl2-re
+      - cmake/Rampage.cmake
+      - OpenTESArena/src/Rampage/Controls.*
+      - packaging/**
+      - .github/workflows/cmake.yml
 
-env:
-  BUILD_TYPE: Release
+permissions:
+  contents: read
 
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
+    name: Package ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-
+        include:
+          - {runner: ubuntu-24.04, target: linux-x86_64, shell: bash}
+          - {runner: macos-15, target: macos-arm64, shell: bash}
+          - {runner: macos-15-intel, target: macos-x86_64, shell: bash}
+          - {runner: windows-2025, target: windows-x86_64, shell: 'msys2 {0}'}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
     steps:
-    - uses: actions/checkout@v3
-
-    - name: Update apt-get (Linux)
-      if: matrix.os == 'ubuntu-latest'
-      run: sudo apt-get update
-
-    - name: Update brew (macOS)
-      if: matrix.os == 'macos-latest'
-      run: brew update
-    
-    - name: Install Dependencies (Linux)
-      if: matrix.os == 'ubuntu-latest'
-      run: sudo apt-get install libsdl2-dev libpng-dev
-      
-    - name: Install Dependencies (macOS)
-      if: matrix.os == 'macos-latest'
-      run: brew install sdl2 libpng
-      
-    - name: Install Dependencies - MSYS2 (Windows)
-      if: matrix.os == 'windows-latest'
-      uses: msys2/setup-msys2@v2
-      with:
-        msystem: mingw64
-        install: |
-          mingw-w64-x86_64-toolchain
-          mingw-w64-x86_64-cmake
-          mingw-w64-x86_64-ninja
-          mingw-w64-x86_64-SDL2
-          mingw-w64-x86_64-libpng
-        update: true
-        
-    - name: Configure CMake (Linux)
-      if: matrix.os == 'ubuntu-latest'
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
-      
-    - name: Configure CMake (macOS)
-      if: matrix.os == 'macos-latest'
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
-      
-    - name: Configure CMake - MSYS2 (Windows)
-      if: matrix.os == 'windows-latest'
-      shell: msys2 {0}
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -G Ninja
-      
-    - name: Build (Linux)
-      if: matrix.os == 'ubuntu-latest'
-      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}}
-
-    - name: Build (macOS)
-      if: matrix.os == 'macos-latest'
-      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}}
-      
-    - name: Build - MSYS2 (Windows)
-      if: matrix.os == 'windows-latest'
-      shell: msys2 {0}
-      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdbus-1-dev libfontconfig1-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev pkg-config libsdl2-dev libopenal-dev libpng-dev libvulkan-dev ninja-build patchelf zip unzip
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: brew install ninja pkgconf openal-soft libpng vulkan-headers vulkan-loader molten-vk
+      - name: Install Windows build dependencies
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2.32.0
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            tar curl zip unzip mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-rust mingw-w64-clang-x86_64-pkgconf mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-openal
+            mingw-w64-clang-x86_64-libpng mingw-w64-clang-x86_64-vulkan-headers
+            mingw-w64-clang-x86_64-vulkan-loader
+      - name: Build and verify the portable ZIP
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ inputs.version || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}
+        run: |
+          test "$(uname -m)" = "${TARGET#*-}"
+          args=(-DCMAKE_REQUIRE_FIND_PACKAGE_Vulkan=ON)
+          if [[ "$TARGET" == macos-* || "$TARGET" == windows-* ]]; then
+            packaging/build-sdl2.sh
+            prefix="$PWD/build/sdl"
+            if [[ "$TARGET" == windows-* ]]; then prefix=$(cygpath -m "$prefix"); fi
+            export SDL2DIR="$prefix"
+          fi
+          if [[ "$TARGET" == macos-* ]]; then
+            args+=("-DOpenAL_DIR=$(brew --prefix openal-soft)/lib/cmake/OpenAL")
+          fi
+          sdl2-re/packaging/build-launcher.sh build rampage "${args[@]}"
+          cmake --build build --target sdl2-re-input-test --parallel 3
+          ctest --test-dir build --output-on-failure
+          packaging/package.sh "$VERSION" "$TARGET" build dist
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7

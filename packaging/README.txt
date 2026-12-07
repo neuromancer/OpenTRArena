@@ -11,7 +11,10 @@ with them for the original title, exit screens and death movie. Rampage detects
 the edition automatically. When both editions are installed, retail starts by
 default. Launching from the folder containing DEMO.MIF starts the demo.
 
-Start rampage.exe on Windows or ./rampage on Linux and macOS. It also checks
+Start rampage.exe on Windows or ./rampage on Linux and macOS. Use the launcher
+to choose game data and display settings or edit keyboard, mouse and controller
+bindings. Start game saves your choices. Use --play to start directly.
+The game also checks
 the working directory and its gamedata/full/ and gamedata/demo/ folders.
 Mounted CDs and ISOs are detected automatically. Add --modern for Vulkan and
 mouselook. To select a specific installation, pass its path.
@@ -32,5 +35,5 @@ https://github.com/neuromancer/OpenTRArena#readme
 
 The matching source is available from the release tag. LICENSE.txt covers
 the port's source. The licenses directory contains notices for the bundled
-libraries, including libADLMIDI and its YMFM synthesizer. CMake pins the
+libraries, including the GPL-3.0 sdl2-re launcher, Slint and libADLMIDI. CMake pins the
 libADLMIDI source revision in cmake/Rampage.cmake.

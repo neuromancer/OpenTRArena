@@ -23,12 +23,18 @@ FetchContent_Declare(adlmidi
     URL_HASH SHA256=c4c4a9c57d0e925ff4c2e8a8630e3cd4e99d60604300743b6764440cfbd1a773)
 FetchContent_MakeAvailable(adlmidi)
 
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sdl2-re/CMakeLists.txt")
+    message(FATAL_ERROR "Initialize the shared controls with git submodule update --init sdl2-re")
+endif()
+include(CTest)
+add_subdirectory(sdl2-re)
 add_subdirectory(components)
 set(src OpenTESArena/src)
 add_executable(rampage
     ${src}/Rampage/Main.cpp
     ${src}/Rampage/Actors.cpp
     ${src}/Rampage/Cinematic.cpp
+    ${src}/Rampage/Controls.cpp
     ${src}/Rampage/GameData.cpp
     ${src}/Rampage/GameplayHud.cpp
     ${src}/Rampage/MenuArt.cpp
@@ -53,7 +59,11 @@ add_executable(rampage
     ${src}/Assets/TextureAsset.cpp
     ${src}/Audio/AudioManager.cpp)
 target_include_directories(rampage PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" ${SDL2_INCLUDE_DIR})
-target_link_libraries(rampage PRIVATE components ${SDL2_LIBRARY} PNG::PNG ADLMIDI)
+target_link_libraries(rampage PRIVATE components ${SDL2_LIBRARY} PNG::PNG ADLMIDI sdl2-re-input)
+if(TARGET sdl2-re-launcher)
+    target_link_libraries(rampage PRIVATE sdl2-re-launcher)
+    target_compile_definitions(rampage PRIVATE RAMPAGE_LAUNCHER=1)
+endif()
 if(WIN32)
     target_link_libraries(rampage PRIVATE shell32)
 endif()
@@ -99,7 +109,6 @@ else()
     message(STATUS "Install Vulkan development files and reconfigure to enable modern mode")
 endif()
 
-include(CTest)
 if(BUILD_TESTING)
     set(RAMPAGE_TEST_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/gamedata/full" CACHE PATH
         "Directory containing the retail GLOBAL.BSA and GAME.MIF for the opening-level test")

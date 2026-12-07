@@ -15,6 +15,12 @@ stage="$tmp/contents"
 mkdir -p "$stage/data/shaders" "$stage/data/meshes" "$stage/licenses/libADLMIDI"
 cp LICENSE.txt "$stage"
 cp packaging/README.txt "$stage"
+mkdir -p "$stage/licenses/sdl2-re"
+cp sdl2-re/LICENSE sdl2-re/packaging/NFD-LICENSE.txt "$stage/licenses/sdl2-re/"
+cp sdl2-re/third_party/sc-controller/ADDITIONAL-LICENSES "$stage/licenses/sdl2-re/controller-art.txt"
+cp sdl2-re/third_party/steam-deck/README.md "$stage/licenses/sdl2-re/steam-deck.md"
+cp sdl2-re/NOTICE.md "$stage/licenses/sdl2-re/"
+cp "$build/_deps/slint-src/LICENSES/GPL-3.0-only.txt" "$stage/licenses/sdl2-re/Slint-GPL-3.0.txt"
 cp "$build"/data/shaders/*.spv "$stage/data/shaders/"
 cp "$build"/data/meshes/DiagonalType{1,2}.obj "$stage/data/meshes/"
 test -s "$stage/data/shaders/Basic.spv"
@@ -108,13 +114,14 @@ windows-x86_64)
     test -s "$stage/SDL2.dll"
     test -s "$stage/vulkan-1.dll"
     cp "$build/sdl/LICENSE.txt" "$stage/licenses/SDL2.txt"
-    for notice in "$MINGW_PREFIX"/share/licenses/{openal*,libpng*,vulkan-loader,zlib*,gcc*,winpthread*,libwinpthread*}; do
+    for notice in "$MINGW_PREFIX"/share/licenses/{openal*,libpng*,vulkan-loader,zlib*,libc++*,libunwind*,compiler-rt*,winpthread*,libwinpthread*}; do
         if [[ -d "$notice" ]]; then cp -RL "$notice" "$stage/licenses/"; fi
     done
     ;;
 *) echo "Unknown release target $target" >&2; exit 1 ;;
 esac
 
+sdl2-re/packaging/verify-sdl2.sh "$stage"
 (cd "$stage" && zip -q -9 -r "$tmp/$archive" .)
 unzip -tq "$tmp/$archive"
 mkdir "$tmp/verify"
@@ -126,5 +133,5 @@ unzip -q "$tmp/$archive" -d "$tmp/verify"
     else
         ./rampage --help
     fi
-) | grep -F 'Usage: rampage'
+) | grep -F -- '--launcher  Open the launcher'
 mv "$tmp/$archive" "$out/$archive"

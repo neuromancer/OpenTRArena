@@ -1,0 +1,3 @@
+[submodule "sdl2-re"]
+	path = sdl2-re
+	url = https://github.com/neuromancer/sdl2-re.git
