@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - sdl2-re
+      - GNUmakefile
       - cmake/Rampage.cmake
       - OpenTESArena/src/Rampage/Controls.*
       - packaging/**
@@ -75,8 +76,8 @@ jobs:
           if [[ "$TARGET" == macos-* ]]; then
             args+=("-DOpenAL_DIR=$(brew --prefix openal-soft)/lib/cmake/OpenAL")
           fi
-          sdl2-re/packaging/build-launcher.sh build rampage "${args[@]}"
-          cmake --build build --target sdl2-re-input-test --parallel 3
+          sdl2-re/packaging/build-launcher.sh build rampage-gui "${args[@]}"
+          cmake --build build --target rampage-cli sdl2-re-input-test --parallel 3
           ctest --test-dir build --output-on-failure
           packaging/package.sh "$VERSION" "$TARGET" build dist
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

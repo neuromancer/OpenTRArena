@@ -42,7 +42,7 @@ On all three systems, Rampage searches beside the executable and in the current 
 ./rampage --modern "/path/to/retail-game"
 ```
 
-Passing a directory selects that copy explicitly. Omit `--modern` for the software renderer. Both renderers use the player’s light, floor fixtures, and weapon and explosion flashes. For a source build, the executable is typically `build/rampage` or `build/Release/rampage.exe`.
+This opens the launcher with that directory and Vulkan selected. Add `--play` to go straight to the game. Both renderers use the player’s light, floor fixtures, and weapon and explosion flashes.
 
 In the full game, choose a difficulty and select **New Game** to play the briefing and enter Cyberdyne Ground Level. **Space**, **Esc**, or a left click skips the current cinematic sequence. During the victory ending, each press advances one clip.
 
@@ -86,7 +86,7 @@ Press **Cmd+S** or **Ctrl+S** to save a numbered PNG such as `OpenTRArena-00000.
 
 | Option | Effect |
 | --- | --- |
-| `--launcher` | Open game settings and the binding editor. This is the default when launched without arguments. |
+| `--launcher` | Open game settings and the binding editor. GUI builds do this by default, including when you pass a data directory or display options. |
 | `--play` | Start directly with the saved bindings and normal game-data detection |
 | `--modern` | Use Vulkan at window resolution, capture the mouse for horizontal and vertical look, and show the objective arrow |
 | `--fullscreen` | Start in borderless fullscreen at the desktop resolution with either renderer |
@@ -100,15 +100,19 @@ The original unlock also works during play. Hold **R + G + K + O** together, the
 
 ## Build from source
 
-Use CMake 3.21 or newer, C and C++20 compilers, and the SDL2, OpenAL and libpng 1.6 development libraries. The shared Slint launcher needs Rust 1.92 or newer. On Linux, also install pkg-config and the Fontconfig, D-Bus and XKB development packages. Vulkan mode needs Vulkan headers and the loader. On macOS, the Homebrew packages are `cmake ninja sdl2 openal-soft libpng vulkan-headers vulkan-loader molten-vk`.
+Use CMake 3.21 or newer, C and C++20 compilers, and the SDL2, OpenAL and libpng 1.6 development libraries. The Make targets use Ninja. The optional Slint launcher needs Rust 1.92 or newer. On Linux, building the launcher also requires pkg-config and the Fontconfig, D-Bus and XKB development packages. Vulkan mode needs Vulkan headers and the loader. On macOS, the Homebrew packages are `cmake ninja sdl2 openal-soft libpng vulkan-headers vulkan-loader molten-vk`.
 
 ```sh
 git submodule update --init sdl2-re
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
+make modern-gui
+./build/rampage
 ```
 
-CMake downloads pinned versions of libADLMIDI, Slint, and Native File Dialog Extended. To build the game and use existing bindings without installing Rust, configure with `-DSDL2_RE_LAUNCHER=OFF`. Release builds use the shared Ninja build script on Windows, Linux and macOS. [Shared launcher and build support](https://github.com/neuromancer/sdl2-re)
+`make modern` builds the game without Rust. Run `./build/rampage-cli` to play directly. You can build either target first in the same directory. `./build/rampage` starts the game directly in a plain build and opens the launcher once you build `modern-gui`. The GUI build is also available as `./build/rampage-gui`. Both variants use the same saved controls.
+
+With CMake directly, configure with `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release`. Add `-DSDL2_RE_LAUNCHER=ON` to enable the GUI. Build with `cmake --build build --config Release --target rampage-cli` or, with the GUI enabled, `--target rampage-gui`. Multi-configuration generators place the executables in `build/Release/`.
+
+CMake fetches pinned versions of libADLMIDI for the game and Slint and Native File Dialog Extended for the GUI. The GUI Make target and release packages use the same cross-platform build script. [Shared launcher and build support](https://github.com/neuromancer/sdl2-re)
 
 To check a build with the game data it detects, run either command below. The first uses SDL’s headless driver. The second also checks Vulkan rendering and mouselook.
 

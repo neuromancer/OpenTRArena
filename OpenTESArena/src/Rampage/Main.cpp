@@ -2608,13 +2608,10 @@ int main(int argc, char **argv)
         fs::path path, saves;
         std::optional<int> startFloor;
         bool check = false, modern = false, unlockCheats = false;
-#ifdef RAMPAGE_LAUNCHER
-        bool launcher = argc == 1;
-#else
-        bool launcher = false;
-#endif
+        bool launcher = launchSettings != nullptr;
         auto windowMode = RenderWindowMode::Window;
-        constexpr char Usage[] = "Usage: rampage [--launcher | --play] [--modern] [--fullscreen] [--cheats] [--check] [--saves-dir DIR] [@N] [game data directory]";
+        const std::string usage = std::string("Usage: rampage ") + (launcher ? "[--launcher | --play]" : "[--play]") +
+            " [--modern] [--fullscreen] [--cheats] [--check] [--saves-dir DIR] [@N] [game data directory]";
         for (int i = 1; i < argc; ++i)
         {
             const std::string_view arg(argv[i]);
@@ -2644,11 +2641,10 @@ int main(int argc, char **argv)
             }
             else if (arg == "--help")
             {
-                std::cout << Usage << "\n"
-#ifdef RAMPAGE_LAUNCHER
-                             "  --launcher  Open the launcher and control editor (default without arguments).\n"
-#endif
-                             "  --play     Start the game directly.\n"
+                std::cout << usage << "\n";
+                if (launchSettings)
+                    std::cout << "  --launcher  Open the launcher and control editor (default).\n";
+                std::cout << "  --play     Start the game directly.\n"
                              "  --modern   Use Vulkan with mouselook and show the objective arrow.\n"
                              "  --fullscreen   Start in borderless fullscreen at the desktop resolution.\n"
                              "  --cheats   Unlock the Ctrl+1 through Ctrl+5 shortcuts in new and loaded games.\n"
@@ -2672,7 +2668,7 @@ int main(int argc, char **argv)
             }
             else
             {
-                throw std::runtime_error(Usage);
+                throw std::runtime_error(usage);
             }
         }
         auto bindings = defaultControls();
@@ -2682,13 +2678,11 @@ int main(int argc, char **argv)
             bindings.load(file);
             if (launcher)
             {
-#ifdef RAMPAGE_LAUNCHER
+                if (!launchSettings)
+                    throw std::runtime_error("Build the control editor with 'make modern-gui' and run rampage-gui");
                 bool fullscreen = windowMode == RenderWindowMode::BorderlessFullscreen;
                 if (!launchSettings(bindings, file, path, modern, fullscreen)) return EXIT_SUCCESS;
                 windowMode = fullscreen ? RenderWindowMode::BorderlessFullscreen : RenderWindowMode::Window;
-#else
-                throw std::runtime_error("Build with SDL2_RE_LAUNCHER=ON to open the control editor");
-#endif
             }
         }
         const auto data = findGameData(path);

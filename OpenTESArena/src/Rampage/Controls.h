@@ -9,8 +9,7 @@ namespace Rampage
     constexpr int UseOrFire = -1;
     enum ControlAxis { StrafeAxis, WalkAxis, TurnAxis, LookAxis };
     const sdl2re::Bindings &defaultControls();
-#ifdef RAMPAGE_LAUNCHER
-    bool launchSettings(sdl2re::Bindings &bindings, const std::filesystem::path &file,
-                        std::filesystem::path &data, bool &modern, bool &fullscreen);
-#endif
+    using SettingsLauncher = bool(sdl2re::Bindings &bindings, const std::filesystem::path &file,
+                                  std::filesystem::path &data, bool &modern, bool &fullscreen);
+    extern SettingsLauncher *const launchSettings;
 }

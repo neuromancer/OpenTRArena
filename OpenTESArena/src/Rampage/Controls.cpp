@@ -46,8 +46,8 @@ const sdl2re::Bindings &Rampage::defaultControls()
 }
 
 #ifdef RAMPAGE_LAUNCHER
-bool Rampage::launchSettings(sdl2re::Bindings &bindings, const std::filesystem::path &file,
-                             std::filesystem::path &data, bool &modern, bool &fullscreen)
+static bool openSettings(sdl2re::Bindings &bindings, const std::filesystem::path &file,
+                         std::filesystem::path &data, bool &modern, bool &fullscreen)
 {
     std::vector<sdl2re::LaunchFlag> flags{{"fullscreen", "Fullscreen"}};
 #ifdef HAVE_VULKAN
@@ -57,7 +57,7 @@ bool Rampage::launchSettings(sdl2re::Bindings &bindings, const std::filesystem::
     if (modern) bindings.flags["modern"] = true;
     if (fullscreen) bindings.flags["fullscreen"] = true;
     if (!sdl2re::runLauncher("The Terminator: Rampage", bindings, file, flags,
-        [](const auto &directory) { (void)findGameData(directory); })) return false;
+        [](const auto &directory) { (void)Rampage::findGameData(directory); })) return false;
     data = bindings.directory;
 #ifdef HAVE_VULKAN
     modern = bindings.flags["modern"];
@@ -65,4 +65,7 @@ bool Rampage::launchSettings(sdl2re::Bindings &bindings, const std::filesystem::
     fullscreen = bindings.flags["fullscreen"];
     return true;
 }
+Rampage::SettingsLauncher *const Rampage::launchSettings = openSettings;
+#else
+Rampage::SettingsLauncher *const Rampage::launchSettings = nullptr;
 #endif

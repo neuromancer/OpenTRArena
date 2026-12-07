@@ -27,14 +27,14 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sdl2-re/CMakeLists.txt")
     message(FATAL_ERROR "Initialize the shared controls with git submodule update --init sdl2-re")
 endif()
 include(CTest)
+option(SDL2_RE_LAUNCHER "Build Rampage with the Slint launcher and binding editor" OFF)
 add_subdirectory(sdl2-re)
 add_subdirectory(components)
 set(src OpenTESArena/src)
-add_executable(rampage
+add_library(rampage-game OBJECT
     ${src}/Rampage/Main.cpp
     ${src}/Rampage/Actors.cpp
     ${src}/Rampage/Cinematic.cpp
-    ${src}/Rampage/Controls.cpp
     ${src}/Rampage/GameData.cpp
     ${src}/Rampage/GameplayHud.cpp
     ${src}/Rampage/MenuArt.cpp
@@ -58,20 +58,16 @@ add_executable(rampage
     ${src}/Assets/VOCFile.cpp
     ${src}/Assets/TextureAsset.cpp
     ${src}/Audio/AudioManager.cpp)
-target_include_directories(rampage PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" ${SDL2_INCLUDE_DIR})
-target_link_libraries(rampage PRIVATE components ${SDL2_LIBRARY} PNG::PNG ADLMIDI sdl2-re-input)
-if(TARGET sdl2-re-launcher)
-    target_link_libraries(rampage PRIVATE sdl2-re-launcher)
-    target_compile_definitions(rampage PRIVATE RAMPAGE_LAUNCHER=1)
-endif()
+target_include_directories(rampage-game PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" ${SDL2_INCLUDE_DIR})
+target_link_libraries(rampage-game PUBLIC components ${SDL2_LIBRARY} PNG::PNG ADLMIDI sdl2-re-input)
 if(WIN32)
-    target_link_libraries(rampage PRIVATE shell32)
+    target_link_libraries(rampage-game PUBLIC shell32)
 endif()
 if(TARGET OpenAL::OpenAL)
-    target_link_libraries(rampage PRIVATE OpenAL::OpenAL)
+    target_link_libraries(rampage-game PUBLIC OpenAL::OpenAL)
 else()
-    target_include_directories(rampage PRIVATE ${OPENAL_INCLUDE_DIR})
-    target_link_libraries(rampage PRIVATE ${OPENAL_LIBRARY})
+    target_include_directories(rampage-game PRIVATE ${OPENAL_INCLUDE_DIR})
+    target_link_libraries(rampage-game PUBLIC ${OPENAL_LIBRARY})
 endif()
 
 # The same renderer, camera, window and draw commands used by the original engine.
@@ -87,18 +83,18 @@ set(render_sources
     Game/Options Math/ArenaMathUtils Math/BoundingBox Math/MathUtils Math/Matrix4 Math/Random Math/Rect Math/Vector2 Math/Vector3
     UI/Surface UI/UiDrawCommand Utilities/Platform Voxels/VoxelUtils World/ChunkUtils)
 foreach(source IN LISTS render_sources)
-    target_sources(rampage PRIVATE "${src}/${source}.cpp")
+    target_sources(rampage-game PRIVATE "${src}/${source}.cpp")
 endforeach()
 find_package(Threads REQUIRED)
-target_link_libraries(rampage PRIVATE Threads::Threads)
+target_link_libraries(rampage-game PUBLIC Threads::Threads)
 foreach(mesh IN ITEMS DiagonalType1.obj DiagonalType2.obj)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/data/meshes/${mesh}" "${CMAKE_CURRENT_BINARY_DIR}/data/meshes/${mesh}" COPYONLY)
 endforeach()
 find_package(Vulkan QUIET)
 if(Vulkan_FOUND)
-    target_sources(rampage PRIVATE ${src}/Rendering/VulkanRenderBackend.cpp)
-    target_link_libraries(rampage PRIVATE Vulkan::Vulkan)
-    target_compile_definitions(rampage PRIVATE HAVE_VULKAN=1 VULKAN_HPP_NO_EXCEPTIONS=1 VULKAN_HPP_NO_SMART_HANDLE=1)
+    target_sources(rampage-game PRIVATE ${src}/Rendering/VulkanRenderBackend.cpp)
+    target_link_libraries(rampage-game PUBLIC Vulkan::Vulkan)
+    target_compile_definitions(rampage-game PUBLIC HAVE_VULKAN=1 PRIVATE VULKAN_HPP_NO_EXCEPTIONS=1 VULKAN_HPP_NO_SMART_HANDLE=1)
     file(GLOB shaders CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/shaders/*.spv")
     foreach(shader IN LISTS shaders)
         get_filename_component(name "${shader}" NAME)
@@ -109,7 +105,32 @@ else()
     message(STATUS "Install Vulkan development files and reconfigure to enable modern mode")
 endif()
 
+add_executable(rampage ${src}/Rampage/Controls.cpp)
+target_link_libraries(rampage PRIVATE rampage-game)
+if(TARGET sdl2-re-launcher)
+    target_link_libraries(rampage PRIVATE sdl2-re-launcher)
+    target_compile_definitions(rampage PRIVATE RAMPAGE_LAUNCHER=1)
+    add_executable(rampage-cli ${src}/Rampage/Controls.cpp)
+    target_link_libraries(rampage-cli PRIVATE rampage-game)
+    set(default_variant rampage-gui)
+else()
+    set(default_variant rampage-cli)
+endif()
+
+# Keep the usual executable name and a stable name for each make target.
+set(variant_file "$<TARGET_FILE_DIR:rampage>/${default_variant}${CMAKE_EXECUTABLE_SUFFIX}")
+add_custom_target(${default_variant} ALL
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:rampage>" "${variant_file}"
+    DEPENDS rampage VERBATIM)
+set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${variant_file}")
+
 if(BUILD_TESTING)
+    if(TARGET sdl2-re-launcher)
+        add_test(NAME launcher_help COMMAND rampage --help)
+        set_tests_properties(launcher_help PROPERTIES PASS_REGULAR_EXPRESSION "--launcher  Open the launcher" TIMEOUT 10)
+        add_test(NAME cli_help COMMAND rampage-cli --help)
+        set_tests_properties(cli_help PROPERTIES FAIL_REGULAR_EXPRESSION "--launcher" TIMEOUT 10)
+    endif()
     set(RAMPAGE_TEST_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/gamedata/full" CACHE PATH
         "Directory containing the retail GLOBAL.BSA and GAME.MIF for the opening-level test")
     set(test_data "${RAMPAGE_TEST_DATA_DIR}")

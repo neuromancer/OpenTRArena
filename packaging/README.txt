@@ -11,11 +11,12 @@ with them for the original title, exit screens and death movie. Rampage detects
 the edition automatically. When both editions are installed, retail starts by
 default. Launching from the folder containing DEMO.MIF starts the demo.
 
-Start rampage.exe on Windows or ./rampage on Linux and macOS. Use the launcher
-to choose game data and display settings or edit keyboard, mouse and controller
-bindings. Start game saves your choices. Use --play to start directly.
-The game also checks
-the working directory and its gamedata/full/ and gamedata/demo/ folders.
+Start rampage.exe on Windows or ./rampage on Linux and macOS to open the
+launcher. A data path and display options set the initial choices. You can
+also edit keyboard, mouse and controller bindings.
+Start game saves your choices. Use --play to start the game directly.
+The game also checks the working directory and its gamedata/full/ and
+gamedata/demo/ folders.
 Mounted CDs and ISOs are detected automatically. Add --modern for Vulkan and
 mouselook. To select a specific installation, pass its path.
 
