@@ -14,6 +14,7 @@ on:
       - GNUmakefile
       - cmake/Rampage.cmake
       - OpenTESArena/src/Rampage/Controls.*
+      - OpenTESArena/src/Rendering/Window.*
       - packaging/**
       - .github/workflows/cmake.yml
 
@@ -29,10 +30,7 @@ jobs:
       matrix:
         include:
           - {runner: ubuntu-24.04, target: linux-x86_64, shell: bash}
-          # Build release ZIPs on macOS 15 for compatibility. Branch CI uses the macOS 26 ARM pool.
-          - runner: ${{ inputs.version && 'macos-15' || 'macos-26' }}
-            target: macos-arm64
-            shell: bash
+          - {runner: macos-15, target: macos-arm64, shell: bash}
           - {runner: macos-15-intel, target: macos-x86_64, shell: bash}
           - {runner: windows-2025, target: windows-x86_64, shell: 'msys2 {0}'}
     defaults:
