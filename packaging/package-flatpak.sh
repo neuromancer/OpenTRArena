@@ -16,7 +16,10 @@ flatpak install --user --noninteractive --assumeyes --arch=x86_64 flathub \
 flatpak build-init --arch=x86_64 "$tmp/app" "$app_id" org.freedesktop.Sdk org.freedesktop.Platform "$runtime"
 files="$tmp/app/files"
 mkdir -p "$files/bin" "$files/lib/opentrarena"
-unzip -q "$dist/$name.zip" -d "$files/lib/opentrarena"
+# Keep the native SDL2 library. The platform supplies OpenAL and its audio
+# backends, the Vulkan loader and the C++ runtime used by its graphics drivers.
+unzip -q "$dist/$name.zip" -d "$files/lib/opentrarena" \
+    -x 'libopenal.so.*' 'libvulkan.so.*' 'libstdc++.so.*' 'libgcc_s.so.*' 'libpng16.so.*' 'libz.so.*'
 printf '%s\n' '#!/bin/sh' 'exec /app/lib/opentrarena/rampage "$@"' > "$files/bin/rampage"
 chmod +x "$files/bin/rampage"
 
