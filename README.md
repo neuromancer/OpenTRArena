@@ -4,9 +4,16 @@ OpenTRArena is a native port of Bethesda Softworks’ 1993 first-person shooter 
 
 ## Screenshots
 
-| Cyberdyne Ground Level | Arboretum | Security Labs |
-| --- | --- | --- |
+<h3 align="center">The Terminator: Rampage (CD-ROM)</h3>
+
 | [![A courtyard fountain and trees on the Cyberdyne ground floor](screenshots/cyberdyne-ground-level.png)](screenshots/cyberdyne-ground-level.png) | [![Firing the Uzi at a hovering Seeker beside the Arboretum’s stone path](screenshots/arboretum.png)](screenshots/arboretum.png) | [![A Meta-Borg in front of wall diagrams in the Security Labs, seen over a SPAS-12 shotgun](screenshots/security-labs.png)](screenshots/security-labs.png) |
+| --- | --- | --- |
+
+<h3 align="center">Launcher</h3>
+
+<p align="center">
+  <a href="screenshots/launcher-steam-controller.png"><img src="screenshots/launcher-steam-controller.png" width="500" alt="The Controller tab showing the Steam Controller’s button and pad bindings"></a>
+</p>
 
 ## Download and play
 
