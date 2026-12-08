@@ -50,8 +50,8 @@ linux-x86_64)
     done
     ;;
 macos-arm64|macos-x86_64)
-    molten=$(brew --prefix molten-vk)
-    prefix=$(brew --prefix)
+    prefix=${RAMPAGE_MACOS_PREFIX:-$(brew --prefix)}
+    molten="$prefix/opt/molten-vk"
     cp packaging/rampage-macos.sh "$stage/rampage"
     jq '.ICD.library_path = "./libMoltenVK.dylib"' "$molten/etc/vulkan/icd.d/MoltenVK_icd.json" > "$stage/MoltenVK_icd.json"
     sources=("$build/rampage" "$molten/lib/libMoltenVK.dylib")
@@ -91,9 +91,9 @@ macos-arm64|macos-x86_64)
     done
     test -s "$stage/libvulkan.1.dylib"
     cp "${SDL2DIR:-$build/sdl}/LICENSE.txt" "$stage/licenses/SDL2.txt"
-    cp "$(brew --prefix libpng)/LICENSE" "$stage/licenses/libpng.txt"
-    cp "$(brew --prefix openal-soft)/COPYING" "$stage/licenses/OpenAL-Soft.txt"
-    cp "$(brew --prefix vulkan-loader)/LICENSE.txt" "$stage/licenses/Vulkan-Loader.txt"
+    cp "$prefix/opt/libpng/LICENSE" "$stage/licenses/libpng.txt"
+    cp "$prefix/opt/openal-soft/COPYING" "$stage/licenses/OpenAL-Soft.txt"
+    cp "$prefix/opt/vulkan-loader/LICENSE.txt" "$stage/licenses/Vulkan-Loader.txt"
     cp "$molten/LICENSE" "$stage/licenses/MoltenVK.txt"
     ;;
 windows-x86_64)
@@ -126,12 +126,22 @@ sdl2-re/packaging/verify-sdl2.sh "$stage"
 unzip -tq "$tmp/$archive"
 mkdir "$tmp/verify"
 unzip -q "$tmp/$archive" -d "$tmp/verify"
-(
-    cd "$tmp/verify"
-    if [[ "$target" == windows-* ]]; then
-        PATH='/usr/bin:/c/Windows/System32:/c/Windows' ./rampage.exe --help
-    else
-        ./rampage --help
-    fi
-) | grep -F -- '--launcher  Open the launcher'
+if [[ "$target" == macos-arm64 && $(uname -m) == x86_64 ]]; then
+    for binary in "$tmp/verify/rampage-bin" "$tmp/verify/"*.dylib; do
+        lipo "$binary" -verify_arch arm64
+        codesign --verify --strict "$binary"
+        vtool -show-build "$binary" | awk '$1 == "minos" {
+            split($2, v, "."); found = 1; if (v[1] > 15 || (v[1] == 15 && v[2] > 0)) bad = 1
+        } END { exit (!found || bad) }'
+    done
+else
+    (
+        cd "$tmp/verify"
+        if [[ "$target" == windows-* ]]; then
+            PATH='/usr/bin:/c/Windows/System32:/c/Windows' ./rampage.exe --help
+        else
+            ./rampage --help
+        fi
+    ) | grep -F -- '--launcher  Open the launcher'
+fi
 mv "$tmp/$archive" "$out/$archive"

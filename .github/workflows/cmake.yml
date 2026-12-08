@@ -28,7 +28,7 @@ jobs:
       ${{ fromJSON('{
         "linux-x86_64": "ubuntu-24.04",
         "macos-x86_64": "macos-15-intel",
-        "macos-arm64": "macos-15",
+        "macos-arm64": "macos-15-intel",
         "windows-x86_64": "windows-2025"
       }')[matrix.target] }}
     strategy:
@@ -53,7 +53,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends libdbus-1-dev libfontconfig1-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev pkg-config libsdl2-dev libopenal-dev libpng-dev libvulkan-dev ninja-build patchelf zip unzip
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
-        run: brew install ninja pkgconf openal-soft libpng vulkan-headers vulkan-loader molten-vk
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          packages=(ninja pkgconf)
+          if [[ $TARGET == macos-x86_64 || $(uname -m) == arm64 ]]; then
+            packages+=(openal-soft libpng vulkan-headers vulkan-loader molten-vk)
+          fi
+          brew install "${packages[@]}"
       - name: Install Windows build dependencies
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2.32.0
@@ -67,6 +74,7 @@ jobs:
             mingw-w64-clang-x86_64-libpng mingw-w64-clang-x86_64-vulkan-headers
             mingw-w64-clang-x86_64-vulkan-loader
       - name: Build and verify the portable ZIP
+        if: matrix.target != 'macos-arm64' || runner.arch == 'ARM64'
         env:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ inputs.version || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}
@@ -89,6 +97,11 @@ jobs:
           cmake --build build --target rampage-cli sdl2-re-input-test --parallel 3
           ctest --test-dir build --output-on-failure
           packaging/package.sh "$VERSION" "$TARGET" build dist
+      - name: Cross-build and verify the Apple Silicon ZIP
+        if: matrix.target == 'macos-arm64' && runner.arch == 'X64'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: packaging/build-macos-arm64.sh "$VERSION"
       - name: Create the macOS app and disk image
         if: inputs.version && runner.os == 'macOS'
         env:
