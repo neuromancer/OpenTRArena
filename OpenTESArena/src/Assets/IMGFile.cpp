@@ -81,13 +81,25 @@ bool IMGFile::init(const char *filename)
 		return true;
 	}
 
-	Buffer<std::byte> src;
 	auto &vfs = VFS::Manager::get();
-	if ((*filename == '\0') || (!vfs.read(filename, &src) && !vfs.readCaseInsensitive(filename, &src)))
+	auto input = vfs.open(filename);
+	if (!input && *filename) input = vfs.openCaseInsensitive(filename);
+	if (!input)
 	{
 		DebugLogError("Could not read \"" + std::string(filename) + "\".");
 		return false;
 	}
+	return this->init(filename, *input);
+}
+
+bool IMGFile::init(const char *filename, std::istream &input)
+{
+	const std::streamoff size = input.seekg(0, std::ios::end).tellg();
+	if (size <= 0) return false;
+	// The header's 16-bit length excludes the optional VGA palette.
+	constexpr int MaxFileSize = HeaderSize + UINT16_MAX + PaletteLength * 3;
+	Buffer<std::byte> src(static_cast<int>(std::min<std::streamoff>(size, MaxFileSize)));
+	if (!input.seekg(0) || !input.read(reinterpret_cast<char*>(src.begin()), src.getCount())) return false;
 
 	const uint8_t *srcPtr = reinterpret_cast<const uint8_t*>(src.begin());
 	uint16_t xOffset, yOffset, width, height, flags, len;

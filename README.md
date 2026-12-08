@@ -16,13 +16,15 @@ Three floors of the retail campaign, captured in Vulkan mode. Select an image to
 
 Download the ZIP for Windows x86-64, Linux x86-64, or macOS (Apple Silicon or Intel) and extract it into a writable folder. You can also build the executable yourself. [Download the latest release](https://github.com/neuromancer/OpenTRArena/releases/latest) · [Build from source](#build-from-source)
 
-Insert or mount your full PC CD, or copy its files into `gamedata/full/` beside the executable. For the demo, put its own `GLOBAL.BSA` and `DEMO.MIF` in `gamedata/demo/`. Launch with `./rampage` on macOS and Linux or `.\rampage.exe` on Windows. The launcher can detect the game data or let you choose its directory, switch to fullscreen or Vulkan, and edit controls. Select **Start game** to save those choices and play.
+Insert or mount your full PC CD, or copy its files into `gamedata/full/` beside the executable. For the demo, put its own `GLOBAL.BSA` and `DEMO.MIF` in `gamedata/demo/`. Launch with `./rampage` on macOS and Linux or `.\rampage.exe` on Windows.
 
-Rampage detects the edition from the game files. If both editions are in their standard folders, retail starts by default. Launching from the folder containing `DEMO.MIF` starts the demo. Choose **New Game** to enter its single floor with the Beretta, Uzi, and SPAS-12. The demo displays its original notice when you select a save or load option.
+Under **Game installation**, choose a detected **CD-ROM** or **DOS demo** by its folder. Use **Add path…** to select another game folder or a parent such as `gamedata/` containing both editions. The title banner comes from the selected installation’s main menu. On Vulkan builds, **Modern mode** starts checked. Clear it for classic rendering and keyboard turning. **Start game** remembers your selection and the installations you added.
+
+The launcher opens with your saved selection, or the directory you passed on the command line. If that installation is unavailable, an installation in the working directory takes priority, followed by the CD-ROM and then the demo. Choose **New Game** in the demo to enter its single floor with the Beretta, Uzi, and SPAS-12. The demo displays its original notice when you select a save or load option.
 
 With `--modern`, a labeled arrow at the top of the HUD points straight toward the nearest missing V-Tec part on your floor, even through walls. Once the floor’s parts are collected, it points to an access card if you need one, then to the stairs down. An upward arrow means the goal is ahead of you. A downward arrow means it is behind you.
 
-On all three systems, Rampage searches beside the executable and in the current working directory, including their `gamedata/full/` and `gamedata/demo/` subdirectories. Source builds also check both subdirectories one directory above the executable. Rampage searches mounted media for game files as well.
+Rampage searches the working directory, the executable’s directory, and mounted media. It recognizes layouts such as `gamedata/full/`, `gamedata/cdrom/`, and `gamedata/demo/`. Source builds also check `../gamedata/` relative to the executable. Rampage checks game-named folders in Steam libraries, including secondary libraries, and in common Games, GOG, and Heroic folders.
 
 | Platform | Mounted media searched |
 | --- | --- |
@@ -42,7 +44,7 @@ On all three systems, Rampage searches beside the executable and in the current 
 ./rampage --modern "/path/to/retail-game"
 ```
 
-This opens the launcher with that directory and Vulkan selected. Add `--play` to go straight to the game. Both renderers use the player’s light, floor fixtures, and weapon and explosion flashes.
+This opens the launcher with that directory and **Modern mode** selected, even if you previously turned it off. Add `--play` to go straight to the game. Both renderers use the player’s light, floor fixtures, and weapon and explosion flashes.
 
 In the full game, choose a difficulty and select **New Game** to play the briefing and enter Cyberdyne Ground Level. **Space**, **Esc**, or a left click skips the current cinematic sequence. During the victory ending, each press advances one clip.
 
@@ -58,7 +60,7 @@ Bindings apply during gameplay in both renderers. The menus, Escape, screenshot 
 | A / D | Strafe left or right |
 | Left Shift | Hold to run |
 | ← / → | Turn left or right |
-| Mouse | Look around in modern mode |
+| Mouse | Look around in Modern mode |
 | E or Space | Open a nearby door |
 | Ctrl or left click | Fire. A Ctrl tap fires on release. Hold for automatic fire. A left click opens a door within reach. |
 | F1–F8 | Select an owned weapon, from the Beretta to the V-Tec PPC |

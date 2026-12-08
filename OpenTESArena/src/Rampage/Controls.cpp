@@ -2,8 +2,14 @@
 #include "Actors.h"
 
 #ifdef RAMPAGE_LAUNCHER
+#include <vector>
 #include <sdl2-re/launcher.h>
+#include "../Assets/IMGFile.h"
+#include "../Math/Rect.h"
 #include "GameData.h"
+#include "Scene.h"
+#include "components/archives/bsaarchive.hpp"
+#include "components/vfs/manager.hpp"
 #endif
 
 const sdl2re::Bindings &Rampage::defaultControls()
@@ -46,18 +52,61 @@ const sdl2re::Bindings &Rampage::defaultControls()
 }
 
 #ifdef RAMPAGE_LAUNCHER
+static std::vector<sdl2re::LauncherInstallation> findInstallations(const std::filesystem::path &directory)
+{
+    std::vector<sdl2re::LauncherInstallation> installations;
+    for (const auto &data : Rampage::discoverGameData(directory))
+        installations.push_back({data.directory, data.edition == Rampage::Edition::Demo ? "DOS demo" : "CD-ROM"});
+    return installations;
+}
+
+static sdl2re::LauncherArtwork loadTitleArtwork(const std::filesystem::path &directory)
+{
+    const auto data = Rampage::findGameData(directory);
+    Archives::BsaArchive archive;
+    archive.load(VFS::findDosFile(data.directory / "GLOBAL.BSA"));
+    const auto entry = archive.open("MAINMENU.MNU");
+    IMGFile menu;
+    if (!entry || !menu.init("MAINMENU.MNU", *entry) || menu.getWidth() != Rampage::ScreenWidth ||
+        menu.getHeight() != Rampage::ScreenHeight || !menu.getPalette()) return {};
+
+    // Both editions use these two rectangles for the lettering in MAINMENU.MNU.
+    constexpr Rect terminator{1, 0, 202, 18}, rampage{225, 0, 95, 47};
+    constexpr int height = rampage.height;
+    constexpr int terminatorWidth = (terminator.width * height + terminator.height / 2) / terminator.height;
+    constexpr int width = terminatorWidth + rampage.width;
+    sdl2re::LauncherArtwork art{width, height, std::vector<SDL_Color>(width * height)};
+    const auto &palette = *menu.getPalette();
+    const auto copyWordmark = [&](const Rect &source, int left, int destWidth) {
+        // Sample the nearest source pixel at each destination pixel's center.
+        for (int y = 0; y < height; ++y) {
+            const int sourceY = source.y + (y * source.height + source.height / 2) / height;
+            const auto *row = menu.getPixels() + sourceY * menu.getWidth() + source.x;
+            auto *dest = art.pixels.data() + y * width + left;
+            for (int x = 0; x < destWidth; ++x) {
+                const int sourceX = (x * source.width + source.width / 2) / destWidth;
+                const auto &color = palette[row[sourceX]];
+                dest[x] = {color.r, color.g, color.b, 255};
+            }
+        }
+    };
+    copyWordmark(terminator, 0, terminatorWidth);
+    copyWordmark(rampage, terminatorWidth, rampage.width);
+    return art;
+}
+
 static bool openSettings(sdl2re::Bindings &bindings, const std::filesystem::path &file,
                          std::filesystem::path &data, bool &modern, bool &fullscreen)
 {
     std::vector<sdl2re::LaunchFlag> flags{{"fullscreen", "Fullscreen"}};
 #ifdef HAVE_VULKAN
-    flags.push_back({"modern", "Widescreen Vulkan and mouselook"});
+    flags.push_back({"modern", "Modern mode", true});
 #endif
     if (!data.empty()) bindings.directory = data;
     if (modern) bindings.flags["modern"] = true;
     if (fullscreen) bindings.flags["fullscreen"] = true;
     if (!sdl2re::runLauncher("The Terminator: Rampage", bindings, file, flags,
-        [](const auto &directory) { (void)Rampage::findGameData(directory); })) return false;
+        [](const auto &directory) { (void)Rampage::findGameData(directory); }, loadTitleArtwork, findInstallations)) return false;
     data = bindings.directory;
 #ifdef HAVE_VULKAN
     modern = bindings.flags["modern"];

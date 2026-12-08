@@ -16,6 +16,9 @@ namespace Platform
 	// Gets the base path to the executable (mostly intended for macOS .app).
 	std::string getBasePath();
 
+	// Gets the local Steam library roots, including libraries on other drives.
+	std::vector<std::string> getSteamLibraryPaths();
+
 	// Gets candidate Arena data folders found inside locally-installed Steam libraries, if any.
 	std::vector<std::string> getSteamArenaPaths();
 

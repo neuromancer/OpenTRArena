@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <iosfwd>
 #include <memory>
 
 #include "../Math/Vector2.h"
@@ -22,6 +23,7 @@ private:
 	static Palette readPalette(const uint8_t *paletteData);
 public:
 	bool init(const char *filename);
+	bool init(const char *filename, std::istream &input);
 
 	// Extracts the palette from an .IMG file (if any).
 	static bool tryExtractPalette(const char *filename, Palette &palette);

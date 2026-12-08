@@ -2651,7 +2651,7 @@ int main(int argc, char **argv)
                              "  --check    Verify the selected edition's game data and gameplay, then exit.\n"
                              "  @N         Start on floor N (retail 1 through 32, demo 4).\n"
                              "  --saves-dir DIR   Store saved games in this directory.\n"
-                             "  Omit the data directory to detect the edition in the working directory, beside the executable, or on mounted media.\n";
+                             "  Omit the data directory to search the working and executable directories, mounted discs, and game libraries.\n";
                 return 0;
             }
             else if (arg.starts_with("@"))

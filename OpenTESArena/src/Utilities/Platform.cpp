@@ -200,9 +200,9 @@ std::string Platform::getBasePath()
 	return String::replace(basePathString, '\\', '/');
 }
 
-std::vector<std::string> Platform::getSteamArenaPaths()
+std::vector<std::string> Platform::getSteamLibraryPaths()
 {
-	std::vector<std::string> arenaPaths;
+	std::vector<std::string> libraryPaths;
 
 	for (const std::string &steamRoot : Platform::getSteamRootCandidates())
 	{
@@ -214,7 +214,7 @@ std::vector<std::string> Platform::getSteamArenaPaths()
 
 		// The Steam root is always library "0", included here directly in case the libraries
 		// file below is missing or fails to parse.
-		std::vector<std::string> libraryPaths = { steamRoot };
+		libraryPaths.push_back(steamRoot);
 
 		const std::string vdfPath = steamRoot + "/steamapps/libraryfolders.vdf";
 		if (File::exists(vdfPath.c_str()))
@@ -223,21 +223,26 @@ std::vector<std::string> Platform::getSteamArenaPaths()
 			const std::vector<std::string> vdfLibraryPaths = Platform::parseVdfLibraryPaths(vdfText);
 			libraryPaths.insert(libraryPaths.end(), vdfLibraryPaths.begin(), vdfLibraryPaths.end());
 		}
+	}
+	return libraryPaths;
+}
 
-		for (const std::string &libraryPath : libraryPaths)
+std::vector<std::string> Platform::getSteamArenaPaths()
+{
+	std::vector<std::string> arenaPaths;
+	for (const std::string &libraryPath : Platform::getSteamLibraryPaths())
+	{
+		const std::string acfPath = libraryPath + "/steamapps/appmanifest_" + Platform::SteamArenaAppID + ".acf";
+		if (!File::exists(acfPath.c_str()))
 		{
-			const std::string acfPath = libraryPath + "/steamapps/appmanifest_" + Platform::SteamArenaAppID + ".acf";
-			if (!File::exists(acfPath.c_str()))
-			{
-				continue;
-			}
+			continue;
+		}
 
-			const std::string acfText = File::readAllText(acfPath.c_str());
-			std::string installDir;
-			if (Platform::tryGetVdfValue(acfText, "installdir", &installDir))
-			{
-				arenaPaths.emplace_back(libraryPath + "/steamapps/common/" + installDir + "/ARENA");
-			}
+		const std::string acfText = File::readAllText(acfPath.c_str());
+		std::string installDir;
+		if (Platform::tryGetVdfValue(acfText, "installdir", &installDir))
+		{
+			arenaPaths.emplace_back(libraryPath + "/steamapps/common/" + installDir + "/ARENA");
 		}
 	}
 
