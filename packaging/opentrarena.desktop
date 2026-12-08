@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OpenTRArena
+Comment=Play The Terminator: Rampage using the CD-ROM or DOS demo
+Exec=rampage
+Icon=io.github.neuromancer.OpenTRArena
+Categories=Game;ActionGame;
+Terminal=false

@@ -14,9 +14,16 @@ Three floors of the retail campaign, captured in Vulkan mode. Select an image to
 
 ## Play
 
-Download the ZIP for Windows x86-64, Linux x86-64, or macOS (Apple Silicon or Intel) and extract it into a writable folder. You can also build the executable yourself. [Download the latest release](https://github.com/neuromancer/OpenTRArena/releases/latest) · [Build from source](#build-from-source)
+Choose the installer for your platform. Each platform also has a portable ZIP. [Download the latest release](https://github.com/neuromancer/OpenTRArena/releases/latest)
 
-Insert or mount your full PC CD, or copy its files into `gamedata/full/` beside the executable. For the demo, put its own `GLOBAL.BSA` and `DEMO.MIF` in `gamedata/demo/`. Launch with `./rampage` on macOS and Linux or `.\rampage.exe` on Windows.
+| Platform | Install and open |
+| --- | --- |
+| Windows x86-64 | Run the setup EXE, then open **OpenTRArena** from Start. |
+| macOS Apple Silicon or Intel | Open the DMG for your processor, drag **OpenTRArena** to **Applications**, and open it there. |
+| Linux x86-64 | Run `flatpak install --user ./OpenTRArena-*-linux-x86_64.flatpak`, then open **OpenTRArena** from your applications menu or run `flatpak run io.github.neuromancer.OpenTRArena`. |
+| Portable ZIP | Extract the whole ZIP. Open `rampage.exe` on Windows or run `./rampage` on macOS and Linux. |
+
+Mount your full PC CD or use **Add path…** to select a folder containing your CD-ROM or DOS demo files. For a portable installation, you can also put the CD files in `gamedata/full/` or the demo’s `GLOBAL.BSA` and `DEMO.MIF` in `gamedata/demo/` beside the executable.
 
 Under **Game installation**, choose a detected **CD-ROM** or **DOS demo** by its folder. Use **Add path…** to select another game folder or a parent such as `gamedata/` containing both editions. The title banner comes from the selected installation’s main menu. On Vulkan builds, **Modern mode** starts checked. Clear it for classic rendering and keyboard turning. **Start game** remembers your selection and the installations you added.
 

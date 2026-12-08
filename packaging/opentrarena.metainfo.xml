@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.neuromancer.OpenTRArena</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND GPL-3.0-only</project_license>
+  <name>OpenTRArena</name>
+  <summary>Play The Terminator: Rampage on modern systems</summary>
+  <description>
+    <p>Use your original CD-ROM or the single-level DOS demo to play with classic
+    or widescreen Vulkan graphics and rebindable keyboard, mouse and controller input.</p>
+  </description>
+  <launchable type="desktop-id">io.github.neuromancer.OpenTRArena.desktop</launchable>
+  <url type="homepage">https://github.com/neuromancer/OpenTRArena</url>
+  <releases><release version="@VERSION@" date="@DATE@"/></releases>
+</component>

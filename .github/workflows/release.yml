@@ -2,42 +2,154 @@ name: Release
 
 on:
   push:
+    branches: ['release/v[0-9]+.[0-9]+.[0-9]+']
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    if: github.event.created
-    uses: ./.github/workflows/cmake.yml
-    with:
-      version: ${{ github.ref_name }}
-
-  publish:
-    needs: build
+  version:
+    if: github.event.deleted == false
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      actions: read
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      staged_run: ${{ steps.version.outputs.staged_run }}
+    steps:
+      - id: version
+        name: Find a verified release build for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=${GITHUB_REF_NAME##*/}
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            commit=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
+            run=$(gh api --method GET "repos/$GH_REPO/actions/workflows/release.yml/runs" \
+              -f branch="release/$tag" -f event=push -f status=success -f head_sha="$commit" \
+              --jq '.workflow_runs[0].id // empty')
+            if [[ -n $run ]]; then
+              count=$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts?name=verified-release" \
+                --jq '[.artifacts[] | select(.name == "verified-release" and .expired == false)] | length')
+              if [[ $count == 1 ]]; then echo "staged_run=$run" >> "$GITHUB_OUTPUT"; fi
+            fi
+          fi
+
+  build:
+    needs: version
+    if: needs.version.outputs.staged_run == ''
+    uses: ./.github/workflows/cmake.yml
+    with:
+      version: ${{ needs.version.outputs.tag }}
+
+  installers:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            tools: flatpak imagemagick
+            script: package-flatpak.sh
+            extension: flatpak
+          - target: windows-x86_64
+            tools: nsis p7zip-full
+            script: package-windows.sh
+            extension: exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-${{ matrix.target }}
+          path: dist
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.tools }}
+      - name: Build installer from the portable ZIP
+        env:
+          VERSION: ${{ needs.version.outputs.tag }}
+        run: packaging/${{ matrix.script }} "$VERSION" dist
+      - name: Check installed Windows files against the ZIP
+        if: matrix.target == 'windows-x86_64'
+        run: |
+          unzip -q dist/*.zip -d "$RUNNER_TEMP/portable"
+          7z x -bd -o"$RUNNER_TEMP/installed" dist/*.exe
+          cd "$RUNNER_TEMP/portable"
+          find . -type f -exec sha256sum {} + > "$RUNNER_TEMP/portable.sha256"
+          cd "$RUNNER_TEMP/installed"
+          sha256sum --quiet -c "$RUNNER_TEMP/portable.sha256"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-${{ matrix.target }}-installer
+          path: dist/*.${{ matrix.extension }}
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    needs: [version, installers]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: release-*
           path: assets
           merge-multiple: true
-      - name: Publish the four platform ZIPs with the annotated tag's release notes
+      - name: Verify the four ZIPs and four installers
+        working-directory: assets
+        env:
+          VERSION: ${{ needs.version.outputs.tag }}
+        run: |
+          prefix="OpenTRArena-$VERSION"
+          files=("$prefix-linux-x86_64.flatpak" "$prefix-windows-x86_64-setup.exe"
+                 "$prefix-macos-arm64.dmg" "$prefix-macos-x86_64.dmg")
+          for target in linux-x86_64 macos-arm64 macos-x86_64 windows-x86_64; do
+            file="$prefix-$target.zip"
+            unzip -tq "$file"
+            files+=("$file")
+          done
+          for file in "${files[@]}"; do test -s "$file"; done
+          test "$(find . -type f | wc -l)" -eq "${#files[@]}"
+          sha256sum "${files[@]}" | LC_ALL=C sort -k2 > SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: verified-release
+          path: assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [version, assemble]
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && needs.version.result == 'success' &&
+      (needs.assemble.result == 'success' || needs.version.outputs.staged_run != '')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: verified-release
+          path: assets
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.version.outputs.staged_run || github.run_id }}
+      - name: Publish with the annotated tag's release notes
+        working-directory: assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
-          archives=()
-          for target in linux-x86_64 macos-arm64 macos-x86_64 windows-x86_64; do
-            file="assets/OpenTRArena-$RELEASE_TAG-$target.zip"
-            unzip -tq "$file"
-            archives+=("$file")
-          done
+          sha256sum -c SHA256SUMS
           tag_sha=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)
           gh api "repos/$GH_REPO/git/tags/$tag_sha" --jq .message > "$RUNNER_TEMP/notes.md"
-          gh release create "$RELEASE_TAG" "${archives[@]}" --repo "$GH_REPO" --verify-tag \
+          gh release create "$RELEASE_TAG" ./* --repo "$GH_REPO" --verify-tag \
             --title "OpenTRArena $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"

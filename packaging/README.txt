@@ -1,16 +1,21 @@
 OpenTRArena
 ===========
 
-Unzip the entire archive into a writable folder. Insert or mount your full PC
-CD of The Terminator: Rampage, or copy GLOBAL.BSA and GAME.MIF beside the
-executable or into gamedata/full/ there. Include the CD's .FLC files for movies.
+On Windows, run the setup EXE and open OpenTRArena from Start. On macOS,
+drag OpenTRArena from the DMG to Applications. On Linux, install the Flatpak
+with "flatpak install --user ./OpenTRArena-*-linux-x86_64.flatpak" and open
+OpenTRArena from the applications menu.
 
-For the single-level DOS demo, put its GLOBAL.BSA and DEMO.MIF in gamedata/demo/
-beside the executable. Keep BSPRSNTS.IMG, BOXFRONT.IMG, COMING.IMG and PCDEATH.FLC
-with them for the original title, exit screens and death movie.
+For a portable installation, unzip the entire archive into a writable folder.
+Start rampage.exe on Windows or ./rampage on Linux and macOS.
 
-Start rampage.exe on Windows or ./rampage on Linux and macOS to open the
-launcher. Under Game installation, choose a detected CD-ROM or DOS demo. Each
+Mount your full PC CD of The Terminator: Rampage or select its folder in the
+launcher. The CD uses GLOBAL.BSA and GAME.MIF. Include the .FLC files for
+movies. The single-level DOS demo uses its own GLOBAL.BSA and DEMO.MIF.
+Keep BSPRSNTS.IMG, BOXFRONT.IMG, COMING.IMG and PCDEATH.FLC with them for
+the original title, exit screens and death movie.
+
+Under Game installation, choose a detected CD-ROM or DOS demo. Each
 entry shows its folder. Use Add path to select another installation or a
 gamedata folder containing both editions. The banner uses the selected game's
 original menu lettering.
