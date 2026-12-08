@@ -48,6 +48,12 @@ plutil -lint "$app/Info.plist"
 codesign --force --sign - "${app%/Contents}"
 codesign --verify --deep --strict "${app%/Contents}"
 ln -s /Applications "$tmp/image/Applications"
-hdiutil create -quiet -volname OpenTRArena -srcfolder "$tmp/image" -format UDZO "$tmp/$name.dmg"
+for attempt in 1 2 3; do
+    if hdiutil create -ov -fs HFS+ -volname OpenTRArena -srcfolder "$tmp/image" -format UDZO "$tmp/$name.dmg"; then
+        break
+    fi
+    if [[ $attempt == 3 ]]; then exit 1; fi
+    sleep "$((attempt * 5))"
+done
 hdiutil verify "$tmp/$name.dmg"
 mv "$tmp/$name.dmg" "$dist/"

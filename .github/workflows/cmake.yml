@@ -102,17 +102,9 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: packaging/build-macos-arm64.sh "$VERSION"
-      - name: Create the macOS app and disk image
-        if: inputs.version && runner.os == 'macOS'
-        env:
-          VERSION: ${{ inputs.version }}
-          TARGET: ${{ matrix.target }}
-        run: packaging/package-macos.sh "$VERSION" "$TARGET" dist
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-${{ matrix.target }}
-          path: |
-            dist/*.zip
-            dist/*.dmg
+          path: dist/*.zip
           if-no-files-found: error
           retention-days: 7

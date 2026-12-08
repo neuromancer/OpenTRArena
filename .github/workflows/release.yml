@@ -52,19 +52,25 @@ jobs:
 
   installers:
     needs: [version, build]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: linux-x86_64
+            runner: ubuntu-24.04
             tools: flatpak imagemagick
-            script: package-flatpak.sh
             extension: flatpak
           - target: windows-x86_64
+            runner: ubuntu-24.04
             tools: nsis p7zip-full
-            script: package-windows.sh
             extension: exe
+          - target: macos-arm64
+            runner: macos-15-intel
+            extension: dmg
+          - target: macos-x86_64
+            runner: macos-15-intel
+            extension: dmg
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,13 +80,20 @@ jobs:
           name: release-${{ matrix.target }}
           path: dist
       - name: Install packaging tools
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ${{ matrix.tools }}
       - name: Build installer from the portable ZIP
         env:
           VERSION: ${{ needs.version.outputs.tag }}
-        run: packaging/${{ matrix.script }} "$VERSION" dist
+          TARGET: ${{ matrix.target }}
+        run: |
+          case "$TARGET" in
+            macos-*) packaging/package-macos.sh "$VERSION" "$TARGET" dist ;;
+            linux-x86_64) packaging/package-flatpak.sh "$VERSION" dist ;;
+            windows-x86_64) packaging/package-windows.sh "$VERSION" dist ;;
+          esac
       - name: Check installed Windows files against the ZIP
         if: matrix.target == 'windows-x86_64'
         run: |
