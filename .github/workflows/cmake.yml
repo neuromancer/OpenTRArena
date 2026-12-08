@@ -24,18 +24,23 @@ permissions:
 jobs:
   build:
     name: Package ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{ fromJSON('{
+        "linux-x86_64": "ubuntu-24.04",
+        "macos-x86_64": "macos-15-intel",
+        "macos-arm64": "macos-15",
+        "windows-x86_64": "windows-2025"
+      }')[matrix.target] }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {runner: ubuntu-24.04, target: linux-x86_64, shell: bash}
-          - {runner: macos-15, target: macos-arm64, shell: bash}
-          - {runner: macos-15-intel, target: macos-x86_64, shell: bash}
-          - {runner: windows-2025, target: windows-x86_64, shell: 'msys2 {0}'}
+        target: >-
+          ${{ fromJSON(inputs.version &&
+            '["linux-x86_64", "macos-x86_64", "macos-arm64", "windows-x86_64"]' ||
+            '["linux-x86_64", "macos-x86_64"]') }}
     defaults:
       run:
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.target == 'windows-x86_64' && 'msys2 {0}' || 'bash' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
