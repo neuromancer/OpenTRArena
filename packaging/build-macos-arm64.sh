@@ -51,5 +51,5 @@ sdl2-re/packaging/build-launcher.sh build rampage-gui \
     -DCMAKE_REQUIRE_FIND_PACKAGE_Vulkan=ON \
     -DVulkan_INCLUDE_DIR="$prefix/opt/vulkan-headers/include" \
     -DVulkan_LIBRARY="$prefix/opt/vulkan-loader/lib/libvulkan.1.dylib"
-cmake --build build --target rampage-cli sdl2-re-input-test --parallel 3
+cmake --build build --parallel 3
 packaging/package.sh "$version" macos-arm64 build dist

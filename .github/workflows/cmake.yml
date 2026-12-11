@@ -94,7 +94,7 @@ jobs:
             args+=("-DOpenAL_DIR=$(brew --prefix openal-soft)/lib/cmake/OpenAL")
           fi
           sdl2-re/packaging/build-launcher.sh build rampage-gui "${args[@]}"
-          cmake --build build --target rampage-cli sdl2-re-input-test --parallel 3
+          cmake --build build --parallel 3
           ctest --test-dir build --output-on-failure
           packaging/package.sh "$VERSION" "$TARGET" build dist
       - name: Cross-build and verify the Apple Silicon ZIP
