@@ -717,7 +717,7 @@ double Player::getMaxMoveSpeed() const
 	const int strengthAttribute = this->primaryAttributes.strength.maxValue; // @todo use currentValue eventually
 	const int maxWeight = ArenaPlayerUtils::calculateMaxWeight(strengthAttribute);
 	const double encumbrancePercent = currentWeight / static_cast<double>(maxWeight);
-	const int encumbranceMod = std::clamp(static_cast<int>(std::round(encumbrancePercent * 256.0)), 0, 256);
+	const int encumbranceMod = std::clamp(MathUtils::roundToInt(encumbrancePercent * 256.0), 0, 256);
 
 	const int arenaUnitsPerFrame = ArenaPlayerUtils::getBaseSpeed(speedAttributeAs256, encumbranceMod);
 	const int arenaUnitsPerSecond = arenaUnitsPerFrame * ArenaRenderUtils::FRAMES_PER_SECOND;
@@ -1049,7 +1049,7 @@ void Player::postPhysicsStep(double dt, Game &game)
 		{
 			if (activeMapType != MapType::Interior)
 			{
-				const MusicDefinition *exteriorMusicDef = MusicUtils::getExteriorMusicDefinition(gameState.getWeatherDefinition(), gameState.getClock(), game.random);
+				const MusicDefinition *exteriorMusicDef = MusicUtils::getExteriorMusicDefinition(gameState.getWeatherDefinition(), gameState.getDateTimeClock(), game.random);
 				audioManager.setMusic(exteriorMusicDef);
 			}
 

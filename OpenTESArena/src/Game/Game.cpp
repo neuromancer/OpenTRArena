@@ -131,7 +131,7 @@ namespace
 			constexpr double timeUnitsReal = static_cast<double>(std::nano::den);
 			this->deltaTime = static_cast<double>(previousFrameDuration.count()) / timeUnitsReal;
 			this->clampedDeltaTime = std::fmin(previousFrameDuration.count(), this->maximumFrameDuration.count()) / timeUnitsReal;
-			this->physicsSteps = static_cast<int>(std::ceil(this->clampedDeltaTime / Physics::DeltaTime));
+			this->physicsSteps = MathUtils::ceilToInt(this->clampedDeltaTime / Physics::DeltaTime);
 		}
 	};
 
@@ -1052,7 +1052,7 @@ void Game::loop()
 
 				const MapDefinition &activeMapDef = this->gameState.getActiveMapDef();
 				const MapType activeMapType = activeMapDef.getMapType();
-				const double ambientPercent = ArenaRenderUtils::getAmbientPercent(this->gameState.getClock(), activeMapType, isFoggy);
+				const double ambientPercent = ArenaRenderUtils::getAmbientPercent(this->gameState.getDateTimeClock(), activeMapType, isFoggy);
 				const UniformBufferID visibleLightsBufferID = this->sceneManager.renderLightManager.getVisibleLightsBufferID();
 				const int visibleLightCount = this->sceneManager.renderLightManager.getVisibleLightCount();
 				const double screenSpaceAnimPercent = this->gameState.getChasmAnimPercent();

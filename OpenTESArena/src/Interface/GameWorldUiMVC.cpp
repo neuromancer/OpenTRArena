@@ -170,7 +170,9 @@ std::string GameWorldUiModel::getStatusButtonText(Game &game)
 	const LocationInstance &locationInst = gameState.getLocationInstance();
 	const std::string &locationName = locationInst.getName(locationDef);
 	const Player &player = game.player;
-	const std::string timeString = GetStatusTimeString(gameState.getClock(), exeData);
+
+	const ArenaDateTime dateTime = gameState.getDateTime();
+	const std::string timeString = GetStatusTimeString(dateTime.toClock(), exeData);
 
 	std::string baseText = exeData.status.popUp;
 	baseText = String::replace(baseText, '\r', '\n');
@@ -181,7 +183,7 @@ std::string GameWorldUiModel::getStatusButtonText(Game &game)
 	index = baseText.find("%s", index);
 	baseText.replace(index, 2, timeString);
 
-	std::string dateString = ArenaDateUtils::makeDateString(gameState.getDate(), exeData);
+	std::string dateString = ArenaDateUtils::makeDateString(dateTime.minutes, exeData);
 	dateString.back() = '\n'; // Replace \r with \n.
 
 	index = baseText.find("%s", index);
@@ -616,10 +618,10 @@ Rect GameWorldUiView::scaleClassicCursorRectToNative(int rectIndex, double xScal
 	DebugAssertIndex(GameWorldUiView::CursorRegions, rectIndex);
 	const Rect &classicRect = GameWorldUiView::CursorRegions[rectIndex];
 	return Rect(
-		static_cast<int>(std::ceil(static_cast<double>(classicRect.getLeft()) * xScale)),
-		static_cast<int>(std::ceil(static_cast<double>(classicRect.getTop()) * yScale)),
-		static_cast<int>(std::ceil(static_cast<double>(classicRect.width) * xScale)),
-		static_cast<int>(std::ceil(static_cast<double>(classicRect.height) * yScale)));
+		MathUtils::ceilToInt(static_cast<double>(classicRect.getLeft()) * xScale),
+		MathUtils::ceilToInt(static_cast<double>(classicRect.getTop()) * yScale),
+		MathUtils::ceilToInt(static_cast<double>(classicRect.width) * xScale),
+		MathUtils::ceilToInt(static_cast<double>(classicRect.height) * yScale));
 }
 
 Rect GameWorldUiView::getCharacterSheetButtonRect()
@@ -1005,7 +1007,7 @@ int GameWorldUiView::getStatusBarCurrentPixelHeight(double currentValue, double 
 	constexpr double barHeightReal = static_cast<double>(barHeight);
 
 	const double percent = currentValue / maxValue;
-	return std::clamp(static_cast<int>(std::round(barHeightReal * percent)), 0, barHeight);
+	return std::clamp(MathUtils::roundToInt(barHeightReal * percent), 0, barHeight);
 }
 
 void GameWorldUiView::updateStatusBarsTexture(UiTextureID textureID, const Player &player, Renderer &renderer)

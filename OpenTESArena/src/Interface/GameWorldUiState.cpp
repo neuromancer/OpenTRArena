@@ -712,11 +712,11 @@ void GameWorldUI::update(double dt)
 				static_cast<double>(weaponTextureDims->y) / static_cast<double>(classicViewHeight));
 
 			weaponPosition = Int2(
-				static_cast<int>(std::round(weaponOffsetPercents.x * windowDimsReal.x)),
-				static_cast<int>(std::round(weaponOffsetPercents.y * windowDimsReal.y)));
+				MathUtils::roundToInt(weaponOffsetPercents.x * windowDimsReal.x),
+				MathUtils::roundToInt(weaponOffsetPercents.y * windowDimsReal.y));
 			weaponSize = Int2(
-				static_cast<int>(std::round(weaponTextureScreenSizePercents.x * windowDimsReal.x)),
-				static_cast<int>(std::round(weaponTextureScreenSizePercents.y * windowDimsReal.y)));
+				MathUtils::roundToInt(weaponTextureScreenSizePercents.x * windowDimsReal.x),
+				MathUtils::roundToInt(weaponTextureScreenSizePercents.y * windowDimsReal.y));
 		}
 		else
 		{
@@ -754,11 +754,11 @@ void GameWorldUI::update(double dt)
 				static_cast<double>(spellTextureDims->y) / static_cast<double>(classicViewHeight));
 
 			spellCastPosition = Int2(
-				static_cast<int>(std::round(spellOffsetPercents.x * windowDimsReal.x)),
-				static_cast<int>(std::round(spellOffsetPercents.y * windowDimsReal.y)));
+				MathUtils::roundToInt(spellOffsetPercents.x * windowDimsReal.x),
+				MathUtils::roundToInt(spellOffsetPercents.y * windowDimsReal.y));
 			spellCastSize = Int2(
-				static_cast<int>(std::round(spellTextureScreenSizePercents.x * windowDimsReal.x)),
-				static_cast<int>(std::round(spellTextureScreenSizePercents.y * windowDimsReal.y)));
+				MathUtils::roundToInt(spellTextureScreenSizePercents.x * windowDimsReal.x),
+				MathUtils::roundToInt(spellTextureScreenSizePercents.y * windowDimsReal.y));
 		}
 		else
 		{
@@ -1022,9 +1022,17 @@ void GameWorldUI::showTextPopUp(const char *str, const std::string &fontName, Te
 	Renderer &renderer = game.renderer;
 	uiManager.clearContextElements(state.textPopUpContextInstID, inputManager, renderer);
 
+	Int2 center = GameWorldUiView::getStatusPopUpTextCenterPoint(game);
+
+	const bool isInDialogue = game.dialogueManager.entityInstID >= 0;
+	if (isInDialogue)
+	{
+		center = ArenaRenderUtils::SCREEN_CENTER;
+	}
+
 	UiElementInitInfo textPopUpTextBoxElementInitInfo;
 	textPopUpTextBoxElementInitInfo.name = "GameWorldTextPopUpTextBox";
-	textPopUpTextBoxElementInitInfo.position = GameWorldUiView::getStatusPopUpTextCenterPoint(game);
+	textPopUpTextBoxElementInitInfo.position = center;
 	textPopUpTextBoxElementInitInfo.pivotType = UiPivotType::Middle;
 	textPopUpTextBoxElementInitInfo.drawOrder = 1;
 
@@ -1039,7 +1047,7 @@ void GameWorldUI::showTextPopUp(const char *str, const std::string &fontName, Te
 
 	UiElementInitInfo textPopUpImageElementInitInfo;
 	textPopUpImageElementInitInfo.name = "GameWorldTextPopUpImage";
-	textPopUpImageElementInitInfo.position = GameWorldUiView::getStatusPopUpTextCenterPoint(game);
+	textPopUpImageElementInitInfo.position = center;
 	textPopUpImageElementInitInfo.pivotType = UiPivotType::Middle;
 	textPopUpImageElementInitInfo.drawOrder = 0;
 

@@ -34,6 +34,8 @@ enum class ArenaArmorMaterialType
 	Leather = 2
 };
 
+using ArenaPlateMaterialID = uint16_t;
+
 using ArenaAccessoryTypeID = int16_t;
 using ArenaConsumableTypeID = int16_t;
 using ArenaMiscTypeID = int16_t;
@@ -206,6 +208,9 @@ enum class ArenaShopkeeperType
 	Tavern,
 	Temple
 };
+
+// All date calculations (year, month, day) are based on total game minutes.
+using ArenaDateMinutes = int32_t;
 
 // Various types used with Arena's binary data files. Struct sizes are hardcoded to show
 // intent and to avoid issues with padding since they map directly to Arena's data.
