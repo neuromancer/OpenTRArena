@@ -4,6 +4,8 @@
 #include <cmath>
 #include <numbers>
 
+#include "../Math/MathUtils.h"
+
 void Rampage::turnCamera(Camera &camera, double yawDelta, double pitchDelta, double pitchLimit)
 {
     camera.angle = std::remainder(camera.angle + yawDelta, 2.0 * std::numbers::pi);
@@ -26,7 +28,7 @@ int Rampage::moveCamera(const Level &level, Camera &camera, double forward, doub
         {
             for (double cx : {x - radius, x + radius})
             {
-                const int mx = static_cast<int>(std::floor(cx)), my = static_cast<int>(std::floor(cy));
+                const int mx = MathUtils::floorToInt(cx), my = MathUtils::floorToInt(cy);
                 if (level.blocksActor(mx, my, camera.elevation, false))
                 {
                     if (forward > 0 && mx == aheadX && my == aheadY) stairs = level.stairDirection(mx, my);
@@ -79,8 +81,8 @@ std::optional<int> Rampage::openDoor(Level &level, const Camera &camera)
     for (int step = 1; step <= 15; ++step)
     {
         const double d = step / 10.0;
-        const int x = static_cast<int>(std::floor(camera.x + forward.x * d));
-        const int y = static_cast<int>(std::floor(camera.y + forward.y * d));
+        const int x = MathUtils::floorToInt(camera.x + forward.x * d);
+        const int y = MathUtils::floorToInt(camera.y + forward.y * d);
         if (!level.contains(x, y))
         {
             break;

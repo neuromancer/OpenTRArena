@@ -21,7 +21,7 @@ namespace
 
     int mapDirection(double angle)
     {
-        const int heading = static_cast<int>(std::lround(128.0 - angle * (256.0 / std::numbers::pi)));
+        const int heading = MathUtils::roundToInt(128.0 - angle * (256.0 / std::numbers::pi));
         return ((heading + 16) & 511) >> 5; // Retail 16-way compass, zero toward +Y.
     }
 
@@ -348,7 +348,7 @@ bool Rampage::GameplayHud::updateObjectiveHint(const Level &level, const Camera 
     // Ahead is up on the indicator. Increasing map yaw turns the player to the right.
     constexpr double step = std::numbers::pi / 16.0;
     const double bearing = std::remainder(std::atan2(offset.y, offset.x) - camera.angle, 2.0 * std::numbers::pi);
-    const int heading = static_cast<int>(std::lround(bearing / step));
+    const int heading = MathUtils::roundToInt(bearing / step);
     constexpr std::string_view names[] = {"V-TEC PART", "ACCESS CARD", "EXIT"};
     const auto text = names[static_cast<int>(goal)];
     if (heading == hintHeading && text == hintLabel) return true;
@@ -359,8 +359,8 @@ bool Rampage::GameplayHud::updateObjectiveHint(const Level &level, const Camera 
     const double angle = heading * step;
     const Double2 forward(std::sin(angle), -std::cos(angle));
     const auto point = [&](int ahead, int right) {
-        return Int2(6 + static_cast<int>(std::lround(ahead * forward.x - right * forward.y)),
-                    6 + static_cast<int>(std::lround(ahead * forward.y + right * forward.x)));
+        return Int2(6 + MathUtils::roundToInt(ahead * forward.x - right * forward.y),
+                    6 + MathUtils::roundToInt(ahead * forward.y + right * forward.x));
     };
     const Int2 tip = point(5, 0);
     for (const Int2 end : {point(-4, 0), point(1, -3), point(1, 3)})

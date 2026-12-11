@@ -5,6 +5,8 @@
 
 #include "../Assets/CIFFile.h"
 #include "../Assets/IMGFile.h"
+#include "../Math/Rect.h"
+#include "../Rendering/ArenaRenderUtils.h"
 #include "../UI/TextAlignment.h"
 #include "../UI/TextRenderUtils.h"
 
@@ -65,11 +67,11 @@ void Rampage::drawMenuMessage(Frame &frame, const Palette &colors, const FontDef
     const auto size = TextRenderUtils::makeTextureGenInfo(text, font, std::nullopt, 1);
     const int cols = std::min((size.width + 15) / 8, ScreenWidth / 8);
     const int rows = std::min((size.height + 15) / 8, ScreenHeight / 8);
-    const int x = (ScreenWidth - cols * 8) / 2, y = (ScreenHeight - rows * 8) / 2;
+    const Rect bounds(ArenaRenderUtils::SCREEN_CENTER, cols * 8, rows * 8);
     Span2D<uint32_t> pixels(frame.data(), ScreenWidth, ScreenHeight);
-    drawDialogFrame(pixels, colors, x, y, cols, rows);
+    drawDialogFrame(pixels, colors, bounds.x, bounds.y, cols, rows);
     TextRenderUtils::drawText(text, font, colors[color], &colors, TextAlignment::MiddleCenter, 1,
-                              pixels.slice(x, y, cols * 8, rows * 8));
+                              pixels.slice(bounds.x, bounds.y, bounds.width, bounds.height));
 }
 
 Rampage::Frame Rampage::makeVictoryMenu(const Level &level, const FontDefinition &font)

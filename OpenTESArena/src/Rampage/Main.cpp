@@ -28,6 +28,7 @@
 #include "../Assets/VOCFile.h"
 #include "../Audio/AudioManager.h"
 #include "../Game/Options.h"
+#include "../Math/MathUtils.h"
 #include "../Math/Rect.h"
 #include "../Rendering/RenderBackendType.h"
 #include "../Rendering/RenderCamera.h"
@@ -112,7 +113,8 @@ namespace
             if (enabled)
             {
                 light(13, toggleY);
-                for (int i = 0; i < std::size(VolumeSteps) && VolumeSteps[i] <= std::lround(127.0 * volume); ++i)
+                const int volumeStep = MathUtils::roundToInt(127.0 * volume);
+                for (int i = 0; i < std::size(VolumeSteps) && VolumeSteps[i] <= volumeStep; ++i)
                 {
                     light(86 + 12 * i, stepsY);
                 }
@@ -796,7 +798,7 @@ namespace
             : objectiveHintAvailable(modern)
         {
             const fs::path root = Platform::getBasePath();
-            const int presentedHeight = static_cast<int>(std::lround(ScreenHeight * RendererUtils::getTallPixelRatio(!modern)));
+            const int presentedHeight = MathUtils::roundToInt(ScreenHeight * RendererUtils::getTallPixelRatio(!modern));
             options.setGraphics_ScreenWidth(3 * ScreenWidth);
             options.setGraphics_ScreenHeight(3 * presentedHeight);
             options.setGraphics_GraphicsAPI(static_cast<int>(RenderBackendType::Sdl2DSoft3D));

@@ -6,6 +6,7 @@
 #include <tuple>
 #include <stdexcept>
 
+#include "../Math/MathUtils.h"
 #include "../Rendering/RenderCamera.h"
 #include "../Rendering/RenderDrawCommand.h"
 #include "../Rendering/Renderer.h"
@@ -393,7 +394,7 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
         if (outside) return;
         movingTransforms[drawn] = billboardTransform(feet, sprite, origin, rotation, scale);
-        const Int2 position(static_cast<int>(std::lround(feet.x * 128)), static_cast<int>(std::lround(feet.z * 128)));
+        const Int2 position(MathUtils::roundToInt(feet.x * 128), MathUtils::roundToInt(feet.z * 128));
         const int shade = fullBright ? 0 : lighting.spriteShade(position);
         auto call = makeCall(billboard, spriteMaterials[id], spriteShades[shade], movingTransformBuffer, drawn++);
         if (mirrored) call.texCoordBufferID = mirroredTexCoords;

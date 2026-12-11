@@ -5,10 +5,12 @@
 #include <optional>
 
 #include "Level.h"
+#include "../Rendering/ArenaRenderUtils.h"
 
 namespace Rampage
 {
-    constexpr int ScreenWidth = 320, ScreenHeight = 200;
+    constexpr int ScreenWidth = ArenaRenderUtils::SCREEN_WIDTH;
+    constexpr int ScreenHeight = ArenaRenderUtils::SCREEN_HEIGHT;
     using Frame = std::array<uint32_t, ScreenWidth * ScreenHeight>;
 
     struct Camera

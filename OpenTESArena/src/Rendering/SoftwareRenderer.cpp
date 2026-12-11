@@ -1193,7 +1193,7 @@ namespace
 	int SampleLightMap(const FragmentShaderTexture &map, double x, double z, int parity)
 	{
 		const double gx = x * (map.width / 128.0), gz = z * (map.height / 128.0);
-		const int ix = static_cast<int>(std::floor(gx)), iz = static_cast<int>(std::floor(gz));
+		const int ix = MathUtils::floorToInt(gx), iz = MathUtils::floorToInt(gz);
 		const int left = ix & map.widthMinusOne, right = (ix + 1) & map.widthMinusOne;
 		const int top = (iz & map.heightMinusOne) * map.width, bottom = ((iz + 1) & map.heightMinusOne) * map.width;
 		const double fx = gx - ix, fz = gz - iz;

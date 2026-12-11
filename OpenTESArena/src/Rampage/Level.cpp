@@ -493,7 +493,7 @@ Rampage::Door::Door(const Level &level, int x, int z)
 
 int Rampage::Door::frame() const
 {
-    return static_cast<int>(std::lround(percentOpen * LastFrame));
+    return MathUtils::roundToInt(percentOpen * LastFrame);
 }
 
 bool Rampage::Level::contains(int x, int y) const
@@ -583,8 +583,8 @@ bool Rampage::Level::blocksMovementMask(Int2 position, bool enemy) const
 
 bool Rampage::Level::crossesDiagonal(Double2 start, Double2 end) const
 {
-    const int minX = std::max(0, static_cast<int>(std::floor(std::min(start.x, end.x))));
-    const int minY = std::max(0, static_cast<int>(std::floor(std::min(start.y, end.y))));
+    const int minX = std::max(0, MathUtils::floorToInt(std::min(start.x, end.x)));
+    const int minY = std::max(0, MathUtils::floorToInt(std::min(start.y, end.y)));
     const int maxX = std::min(width - 1, static_cast<int>(std::max(start.x, end.x)));
     const int maxY = std::min(height - 1, static_cast<int>(std::max(start.y, end.y)));
     for (int y = minY; y <= maxY; ++y)

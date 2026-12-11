@@ -172,8 +172,8 @@ namespace
         // 4422 starts 64 speed units ahead, then samples nine 254-unit steps.
         // The effect is placed at the last clear sample before a solid cell.
         const double angle = std::round(camera.angle * 256.0 / std::numbers::pi) * std::numbers::pi / 256.0;
-        const Int2 dir(static_cast<int>(std::lround(32767 * std::cos(angle))),
-                       static_cast<int>(std::lround(32767 * std::sin(angle))));
+        const Int2 dir(MathUtils::roundToInt(32767 * std::cos(angle)),
+                       MathUtils::roundToInt(32767 * std::sin(angle)));
         const auto step = [&](int speed) { return Int2((dir.x * speed) >> 16, (dir.y * speed) >> 16); };
         const Int2 player = playerPosition(camera);
         Int2 p = player + step(64);
@@ -217,7 +217,7 @@ namespace
         const double angle = heading * (std::numbers::pi / 256.0);
         // The DOS movement routine takes the high signed word of a 16-bit product.
         const auto component = [speed](double direction) {
-            return (speed * static_cast<int>(std::lround(32767.0 * direction))) >> 16;
+            return (speed * MathUtils::roundToInt(32767.0 * direction)) >> 16;
         };
         const Int2 from = actor.position;
         const Int2 next{from.x + component(std::sin(angle)), from.y + component(std::cos(angle))};
@@ -363,7 +363,7 @@ Rampage::ActorView Rampage::ActorSystem::view(const Actor &actor, Int2 player) c
     else
     {
         const auto &list = art.animation.keyframeLists[art.animation.states[state].keyframeListsIndex];
-        const int tick = static_cast<int>(std::lround(actor.animation.progressPercent * list.keyframeCount));
+        const int tick = MathUtils::roundToInt(actor.animation.progressPercent * list.keyframeCount);
         frame = actor.animation.isLooping ? tick % list.keyframeCount : std::min(tick, list.keyframeCount - 1);
     }
     const int index = art.animation.getLinearizedKeyframeIndex(state, direction, frame);
@@ -910,7 +910,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         if (depth <= 0 || depth >= sceneryDepth) continue;
         const Sprite &sprite = level.sprites[level.scenerySprite(p.flat)];
         const double scale = flat.scale();
-        const int u = static_cast<int>(std::floor(sprite.width * 0.5 + (diff.x * forward.y - diff.y * forward.x) / scale));
+        const int u = MathUtils::floorToInt(sprite.width * 0.5 + (diff.x * forward.y - diff.y * forward.x) / scale);
         if (u < 0 || u >= sprite.width) continue;
         const double bottom = std::max(0.0, p.elevation);
         const double top = std::min(p.elevation + sprite.height * scale / Units, level.ceilingUnits / 100.0);
@@ -919,7 +919,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         if (freeLook)
         {
             height = (eye + depth * slope) / Units;
-            const int v = static_cast<int>(std::floor(sprite.height - (height - p.elevation) * Units / scale));
+            const int v = MathUtils::floorToInt(sprite.height - (height - p.elevation) * Units / scale);
             if (v < 0 || v >= sprite.height || !sprite.pixels[v * sprite.width + u]) continue;
         }
         if (!sceneryVisible(level, camera, forward, depth / Units, height)) continue;
@@ -944,7 +944,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         }
         const auto facing = view(actor, player);
         const Sprite &sprite = level.sprites[facing.sprite];
-        const int column = static_cast<int>(std::floor(sprite.width * 0.5 + (diff.x * forward.y - diff.y * forward.x) / facing.scale));
+        const int column = MathUtils::floorToInt(sprite.width * 0.5 + (diff.x * forward.y - diff.y * forward.x) / facing.scale);
         if (column < 0 || column >= sprite.width)
         {
             continue;
@@ -955,8 +955,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
             level.crossesDiagonal(start, start + forward * (depth / Units))) continue;
         const int u = facing.mirrored ? sprite.width - column - 1 : column;
         // Classic targeting checks the center column. Free look also tests the aimed elevation.
-        const int v = static_cast<int>(std::floor(sprite.height + (facing.elevation -
-                                                  (eye + depth * slope)) / facing.scale));
+        const int v = MathUtils::floorToInt(sprite.height + (facing.elevation - (eye + depth * slope)) / facing.scale);
         const int first = freeLook ? v : 0, end = freeLook ? v + 1 : sprite.height;
         int covered = 0;
         bool visible = false;
@@ -969,7 +968,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
                 const auto &cover = level.sprites[level.scenerySprite(p.flat)];
                 const double actorHeight = facing.elevation + (sprite.height - y - 0.5) * facing.scale;
                 const double h = eye + (actorHeight - eye) * sceneryDepth / depth;
-                const int row = static_cast<int>(std::floor(cover.height - (h - p.elevation * Units) / level.flats[p.flat].scale()));
+                const int row = MathUtils::floorToInt(cover.height - (h - p.elevation * Units) / level.flats[p.flat].scale());
                 if (freeLook || (row >= 0 && row < cover.height && cover.pixels[row * cover.width + sceneryColumn]))
                 {
                     ++covered;
