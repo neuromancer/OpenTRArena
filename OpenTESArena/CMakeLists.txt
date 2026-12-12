@@ -75,6 +75,7 @@ SET(TES_ASSETS
     "${SRC_ROOT}/Assets/MIFFile.h"
     "${SRC_ROOT}/Assets/MIFUtils.cpp"
     "${SRC_ROOT}/Assets/MIFUtils.h"
+    "${SRC_ROOT}/Assets/NineSlice.h"
     "${SRC_ROOT}/Assets/RCIFile.cpp"
     "${SRC_ROOT}/Assets/RCIFile.h"
     "${SRC_ROOT}/Assets/RMDFile.cpp"

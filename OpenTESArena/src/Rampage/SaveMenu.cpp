@@ -258,8 +258,9 @@ void Rampage::SaveMenu::draw(Span2D<uint32_t> pixels, const FontDefinition &font
     label(62, 94, edit && !selectText && name.size() < SaveDescriptionLength ? name + "_" : name, 197);
     const auto button = [&](Rect bounds, std::string_view caption) {
         fill(bounds, Highlight);
-        TextRenderUtils::drawText(caption, font, Ink, nullptr, TextAlignment::MiddleLeft, 0,
-                                  pixels.slice(bounds.x + 5, bounds.y, bounds.width - 10, bounds.height));
+        const std::string_view lines[] = { caption };
+        TextRenderUtils::drawTextLines(lines, font, 0, 0, Ink, nullptr, TextAlignment::MiddleLeft, 0,
+                                       nullptr, false, pixels.slice(bounds.x + 5, bounds.y, bounds.width - 10, bounds.height));
     };
     button(Confirm, edit ? "Save" : erase ? "Delete" : "Overwrite");
     button(Cancel, "Cancel");

@@ -11,6 +11,7 @@
 #include "../Math/MathUtils.h"
 #include "../Rendering/RendererUtils.h"
 #include "../Rendering/Window.h"
+#include "../UI/TextAlignment.h"
 #include "../UI/TextRenderUtils.h"
 #include "components/vfs/manager.hpp"
 
@@ -18,6 +19,7 @@ namespace
 {
     using namespace Rampage;
     constexpr int ScannerX = 252, ScannerY = 106, VitalsY = 156;
+    const TextRenderShadowInfo HudShadow(-1, 1, Colors::Black);
 
     int mapDirection(double angle)
     {
@@ -115,17 +117,18 @@ namespace
 
     void label(Span2D<uint32_t> pixels, const FontDefinition &font, int x, int y, std::string_view text, Color color)
     {
-        const TextRenderShadowInfo shadow(-1, 1, Colors::Black);
-        TextRenderUtils::drawTextLine(text, font, x, y, color, nullptr, &shadow, pixels);
+        TextRenderUtils::drawTextLine(text, font, x, y, color, nullptr, &HudShadow, pixels);
     }
 } // namespace
 
 ScopedUiTextureRef Rampage::makeHudLabel(Renderer &renderer, std::string_view text, Color color)
 {
     const auto &font = getHudFont();
-    const int width = TextRenderUtils::getLinePixelWidth(text, font) + 1;
-    auto texture = makeTexture(renderer, width, font.characterHeight + 1);
-    label(clearTexture(texture), font, 0, 0, text, color);
+    const auto lines = TextRenderUtils::getTextLines(text);
+    const auto size = TextRenderUtils::makeTextureGenInfo(lines, font, HudShadow, 0);
+    auto texture = makeTexture(renderer, size.width, size.height);
+    TextRenderUtils::drawTextLines(lines, font, 0, 0, color, nullptr, TextAlignment::TopLeft, 0,
+                                   &HudShadow, false, clearTexture(texture));
     texture.unlockTexels();
     return texture;
 }

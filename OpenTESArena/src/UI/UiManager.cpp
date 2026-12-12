@@ -2278,14 +2278,16 @@ void UiManager::updateTexturesPreLayout(TextureManager &textureManager, Renderer
 		const TextAlignment textAlignment = TextAlignment::MiddleCenter;
 
 		const FontDefinition &titleFontDef = fontLibrary.getDefinition(messageBox.titleFontDefID);
-		TextRenderUtils::drawText(messageBox.titleText, titleFontDef, messageBox.titleTextColor, &palette, textAlignment, messageBox.titleLineSpacing, titleTexelsSubSpan);
+		const Buffer<std::string_view> titleTextLines = TextRenderUtils::getTextLines(messageBox.titleText);
+		TextRenderUtils::drawTextLines(titleTextLines, titleFontDef, 0, 0, messageBox.titleTextColor, &palette, textAlignment, messageBox.titleLineSpacing, nullptr, false, titleTexelsSubSpan);
 
 		const FontDefinition &buttonFontDef = fontLibrary.getDefinition(messageBox.buttonFontDefID);
 		for (int i = 0; i < messageBox.buttonCount; i++)
 		{
 			const Rect buttonRect = messageBox.getButtonTextureRect(i);
 			Span2D<uint32_t> buttonTexelsSubSpan(texels.begin(), texels.getWidth(), texels.getHeight(), 0, buttonRect.y, textureDims.x, buttonRect.height);
-			TextRenderUtils::drawText(messageBox.buttonTexts[i], buttonFontDef, messageBox.buttonTextColor, &palette, textAlignment, messageBox.titleLineSpacing, buttonTexelsSubSpan);
+			const Buffer<std::string_view> buttonTextLines = TextRenderUtils::getTextLines(messageBox.buttonTexts[i]);
+			TextRenderUtils::drawTextLines(buttonTextLines, buttonFontDef, 0, 0, messageBox.buttonTextColor, &palette, textAlignment, messageBox.titleLineSpacing, nullptr, false, buttonTexelsSubSpan);
 		}
 
 		renderer.unlockUiTexture(messageBoxTextureID);

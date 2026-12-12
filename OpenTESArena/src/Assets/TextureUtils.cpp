@@ -2,6 +2,7 @@
 
 #include "SDL.h"
 
+#include "NineSlice.h"
 #include "TextureUtils.h"
 #include "../Assets/ArenaPaletteName.h"
 #include "../Assets/ArenaTextureName.h"
@@ -39,52 +40,13 @@ void TextureUtils::populate9SlicedTexture(Span<const TextureBuilderID> textureBu
 		}
 	};
 
-	const TextureBuilder &topLeftTextureBuilder = textureManager.getTextureBuilderHandle(textureBuilderIDs[0]);
-	const TextureBuilder &topTextureBuilder = textureManager.getTextureBuilderHandle(textureBuilderIDs[1]);
-	const TextureBuilder &topRightTextureBuilder = textureManager.getTextureBuilderHandle(textureBuilderIDs[2]);
-	const TextureBuilder &leftTextureBuilder = textureManager.getTextureBuilderHandle(textureBuilderIDs[3]);
-	const TextureBuilder &bodyTextureBuilder = textureManager.getTextureBuilderHandle(textureBuilderIDs[4]);
-	const TextureBuilder &rightTextureBuilder = textureManager.getTextureBuilderHandle(textureBuilderIDs[5]);
-	const TextureBuilder &bottomLeftTextureBuilder = textureManager.getTextureBuilderHandle(textureBuilderIDs[6]);
-	const TextureBuilder &bottomTextureBuilder = textureManager.getTextureBuilderHandle(textureBuilderIDs[7]);
-	const TextureBuilder &bottomRightTextureBuilder = textureManager.getTextureBuilderHandle(textureBuilderIDs[8]);
-	Span2D<const uint8_t> topLeftTexels = topLeftTextureBuilder.getTexels8();
-	Span2D<const uint8_t> topTexels = topTextureBuilder.getTexels8();
-	Span2D<const uint8_t> topRightTexels = topRightTextureBuilder.getTexels8();
-	Span2D<const uint8_t> leftTexels = leftTextureBuilder.getTexels8();
-	Span2D<const uint8_t> bodyTexels = bodyTextureBuilder.getTexels8();
-	Span2D<const uint8_t> rightTexels = rightTextureBuilder.getTexels8();
-	Span2D<const uint8_t> bottomLeftTexels = bottomLeftTextureBuilder.getTexels8();
-	Span2D<const uint8_t> bottomTexels = bottomTextureBuilder.getTexels8();
-	Span2D<const uint8_t> bottomRightTexels = bottomRightTextureBuilder.getTexels8();
-
-	// Draw body tiles.
-	for (int y = topLeftTexels.getHeight(); y < (outputHeight - topRightTexels.getHeight()); y += bodyTexels.getHeight())
+	std::array<Span2D<const uint8_t>, 9> tiles;
+	for (int i = 0; i < static_cast<int>(tiles.size()); ++i)
 	{
-		for (int x = topLeftTexels.getWidth(); x < (outputWidth - topRightTexels.getWidth()); x += bodyTexels.getWidth())
-		{
-			writeTileToOutput(bodyTexels, x, y);
-		}
+		tiles[i] = textureManager.getTextureBuilderHandle(textureBuilderIDs[i]).getTexels8();
 	}
 
-	// Draw edge tiles.
-	for (int y = topLeftTexels.getHeight(); y < (outputHeight - bottomLeftTexels.getHeight()); y += leftTexels.getHeight())
-	{
-		writeTileToOutput(leftTexels, 0, y);
-		writeTileToOutput(rightTexels, outputWidth - rightTexels.getWidth(), y);
-	}
-
-	for (int x = topLeftTexels.getWidth(); x < (outputWidth - topRightTexels.getWidth()); x += topTexels.getWidth())
-	{
-		writeTileToOutput(topTexels, x, 0);
-		writeTileToOutput(bottomTexels, x, outputHeight - bottomTexels.getHeight());
-	}
-
-	// Draw corner tiles.
-	writeTileToOutput(topLeftTexels, 0, 0);
-	writeTileToOutput(topRightTexels, outputWidth - topRightTexels.getWidth(), 0);
-	writeTileToOutput(bottomLeftTexels, 0, outputHeight - bottomLeftTexels.getHeight());
-	writeTileToOutput(bottomRightTexels, outputWidth - bottomRightTexels.getWidth(), outputHeight - bottomRightTexels.getHeight());
+	TextureUtils::draw9SlicedTiles(tiles, outputWidth, outputHeight, writeTileToOutput);
 }
 
 void TextureUtils::populateGeneratedTexture(UiTexturePatternType type, Span2D<uint32_t> outPixels, TextureManager &textureManager, Renderer &renderer)
