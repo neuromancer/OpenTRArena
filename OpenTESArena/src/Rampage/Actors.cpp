@@ -8,6 +8,7 @@
 #include "Scene.h"
 #include "../Math/ArenaMathUtils.h"
 #include "../Math/MathUtils.h"
+#include "../Voxels/VoxelUtils.h"
 
 namespace
 {
@@ -15,6 +16,7 @@ namespace
     constexpr int Live = 0, Explosion = 1, Debris = 2;
     constexpr int Units = ActorSystem::Units;
     constexpr int SightCells = 10; // DS:0332, default retail detail setting.
+    constexpr int FirstShotStep = 64, ShotStep = 254; // Speeds used by retail 4422.
 
     Int2 cellOf(Int2 p)
     {
@@ -112,104 +114,169 @@ namespace
         return true;
     }
 
-    // Scenery is picked from the projected sprite (c537). Check the intervening map
-    // geometry at the height of that sprite so a counter can carry a shootable object.
-    bool sceneryVisible(const Level &level, const Camera &camera, Double2 forward, double depth, double height)
+    // Return the horizontal distance to the first surface along the sightline.
+    std::optional<double> mapHitDepth(const Level &level, const Camera &camera, Double2 forward,
+                                      double depth, double slope, bool freeLook)
     {
-        const Double2 start(camera.x, camera.y), end = start + forward * depth;
+        const Double2 start(camera.x, camera.y);
         const double ceiling = level.ceilingUnits / 100.0;
-        if (height < 0 || height > ceiling || level.crossesDiagonal(start, end)) return false;
-        const Double3 eye(start.x, camera.elevation + 0.5, start.y);
-        const Double3 delta(forward.x * depth, height - eye.y, forward.y * depth);
-        const double length = delta.length();
-        const Double3 direction = delta / length;
-        const auto opaqueFace = [&](int x, int y, int face, int tile, double bottom) {
-            const auto [a, b] = level.edgeEndpoints(x, y, face);
-            const double top = bottom + ceiling;
-            double t;
-            if (tile < 0 || !MathUtils::rayQuadIntersection(eye, direction, {a.x, top, a.y},
-                    {a.x, bottom, a.y}, {b.x, bottom, b.y}, &t) || t >= length) return false;
-            const Double3 hit = eye + direction * t;
-            const int u = std::clamp(static_cast<int>((Double2(hit.x, hit.z) - a).dot(b - a) * TileSize), 0, TileSize - 1);
-            const int v = std::clamp(static_cast<int>((top - hit.y) * TileSize / ceiling), 0, TileSize - 1);
-            return level.tiles[tile][v * TileSize + u] != 0;
+        const double eye = camera.elevation + 0.5;
+        std::optional<double> nearest;
+        const auto record = [&](double t) {
+            if (t >= 0.0 && t <= depth && (!nearest || t < *nearest)) nearest = t;
         };
-        for (int y = static_cast<int>(std::min(start.y, end.y)); y <= static_cast<int>(std::max(start.y, end.y)); ++y)
-            for (int x = static_cast<int>(std::min(start.x, end.x)); x <= static_cast<int>(std::max(start.x, end.x)); ++x)
+        if (slope != 0.0) record(((slope > 0.0 ? ceiling : 0.0) - eye) / slope);
+
+        const auto face = [&](const std::array<Double2, 2> &edge, double bottom, double top, int cutoutTile = -1) {
+            const auto &[a, b] = edge;
+            const Double2 side = b - a;
+            const double divisor = forward.cross(side);
+            if (MathUtils::almostZero(divisor)) return;
+            const double t = (a - start).cross(side) / divisor;
+            const double u = (a - start).cross(forward) / divisor;
+            const double height = eye + t * slope;
+            if (t < 0.0 || t > depth || u < 0.0 || u > 1.0 || height < bottom || height > top) return;
+            if (cutoutTile >= 0)
             {
-                if (!level.contains(x, y)) continue;
+                const int col = std::clamp(static_cast<int>(u * TileSize), 0, TileSize - 1);
+                const int row = std::clamp(static_cast<int>((top - height) * TileSize / ceiling), 0, TileSize - 1);
+                if (level.tiles[cutoutTile][row * TileSize + col] == 0) return;
+            }
+            record(t);
+        };
+        const Double2 end = start + forward * nearest.value_or(depth);
+        const int minX = std::max(0, MathUtils::ceilToInt(std::min(start.x, end.x)) - 1);
+        const int minY = std::max(0, MathUtils::ceilToInt(std::min(start.y, end.y)) - 1);
+        const int maxX = std::min(level.width - 1, MathUtils::floorToInt(std::max(start.x, end.x)));
+        const int maxY = std::min(level.height - 1, MathUtils::floorToInt(std::max(start.y, end.y)));
+        for (int y = minY; y <= maxY; ++y)
+            for (int x = minX; x <= maxX; ++x)
+            {
                 const auto type = level.wallType(x, y);
                 double bottom = 0, top = ceiling;
-                if (type == ArenaVoxelType::Edge)
+                if (type == ArenaVoxelType::Diagonal)
                 {
+                    face(level.diagonalEndpoints(x, y), 0.0, ceiling);
+                    continue;
+                }
+                if (type == ArenaVoxelType::Edge || type == ArenaVoxelType::TransparentWall)
+                {
+                    const int tile = level.wallTexture(x, y);
+                    if (tile < 0) continue;
                     const uint16_t word = level.walls[y * level.width + x];
-                    if (opaqueFace(x, y, (word >> 6) & 3, level.wallTexture(x, y), ((word >> 9) & 7) * 0.08)) return false;
+                    if (type == ArenaVoxelType::Edge)
+                    {
+                        bottom = ((word >> 9) & 7) * 0.08;
+                        face(level.edgeEndpoints(x, y, (word >> 6) & 3), bottom, bottom + ceiling, tile);
+                    }
+                    else
+                        for (int i = 0; i < 4; ++i) face(level.edgeEndpoints(x, y, i), 0.0, ceiling, tile);
                     continue;
                 }
-                if (type == ArenaVoxelType::TransparentWall)
+                if (type == ArenaVoxelType::Door)
                 {
-                    for (int face = 0; face < 4; ++face)
-                        if (opaqueFace(x, y, face, level.wallTexture(x, y), 0.0)) return false;
-                    continue;
+                    if (!level.blocksSight(x, y)) continue;
+                    if (freeLook)
+                    {
+                        const auto normal = VoxelUtils::getNormal(level.doors.at(y * level.width + x).facing);
+                        const Double2 center(x + 0.5, y + 0.5), halfEdge(-normal.z * 0.5, normal.x * 0.5);
+                        face({center - halfEdge, center + halfEdge}, 0.0, ceiling);
+                        continue;
+                    }
                 }
-                if (type == ArenaVoxelType::Raised)
+                else if (type == ArenaVoxelType::Raised)
                 {
                     const auto box = level.platform(x, y);
                     bottom = box.bottom;
                     top = std::min(box.top, ceiling);
+                    if (top <= bottom) continue;
+                    if (slope != 0.0)
+                    {
+                        for (double cap : {bottom, top})
+                        {
+                            const double t = (cap - eye) / slope;
+                            const Double2 point = start + forward * t;
+                            if (point.x >= x && point.x <= x + 1 && point.y >= y && point.y <= y + 1) record(t);
+                        }
+                    }
                 }
-                else if (type != ArenaVoxelType::Wall && !(type == ArenaVoxelType::Door && level.blocksSight(x, y)))
-                    continue;
-                double t;
-                if (top > bottom && MathUtils::rayBoxIntersection(eye, direction, {x + 0.5, (bottom + top) * 0.5, y + 0.5},
-                        1.0, top - bottom, 1.0, 0.0, &t) && t < length) return false;
+                else if (type != ArenaVoxelType::Wall) continue;
+                for (int i = 0; i < 4; ++i) face(level.edgeEndpoints(x, y, i), bottom, top);
             }
-        return true;
+        return nearest;
     }
 
-    void missedShot(Level &level, const Camera &camera, bool freeLook)
+    std::optional<Int2> classicShotImpact(const Level &level, const Camera &camera)
     {
-        // 4422 starts 64 speed units ahead, then samples nine 254-unit steps.
-        // The effect is placed at the last clear sample before a solid cell.
+        // 4422 restores the previous sample when 3e82 enters a blocking cell.
         const double angle = std::round(camera.angle * 256.0 / std::numbers::pi) * std::numbers::pi / 256.0;
         const Int2 dir(MathUtils::roundToInt(32767 * std::cos(angle)),
                        MathUtils::roundToInt(32767 * std::sin(angle)));
         const auto step = [&](int speed) { return Int2((dir.x * speed) >> 16, (dir.y * speed) >> 16); };
-        const Int2 player = playerPosition(camera);
-        Int2 p = player + step(64);
-        const double slope = freeLook ? std::tan(camera.pitch) : 0.0;
-        const double ceiling = level.ceilingUnits / 100.0;
-        auto &actors = level.actors;
-        const bool mirrored = actors.random.next(2) != 0; // 3e19 allocates and orients the effect before tracing.
+        Int2 p = playerPosition(camera) + step(FirstShotStep);
+        const double height = camera.elevation + 0.5;
         for (int i = 1; i < SightCells; ++i)
         {
-            const Int2 next = p + step(254), cell = cellOf(next);
-            const double height = camera.elevation + 0.5 + std::hypot(next.x - player.x, next.y - player.y) * slope / Units;
-            if (level.blocksSight(cell.x, cell.y) || height <= 0.0 || height >= ceiling)
-            {
-                const bool automatic = actors.stats.automatic(actors.weapon.type);
-                int item = automatic ? 41 : 40;
-                int variant = actors.random.next(3);
-                double elevation = automatic ? 0.30 : 0.50;
-                if (actors.weapon.type == WeaponType::M30)
-                {
-                    item = 49;
-                    variant = actors.stats.grenade;
-                    elevation = 0.20;
-                }
-                const int first = level.itemFlats[item];
-                if (first < 0) return;
-                const int flat = first + variant;
-                if (freeLook && std::abs(slope) > 0.0001)
-                {
-                    const double h = level.sprites[level.flats[flat].firstSprite].height / double(Units);
-                    elevation = std::clamp(height - h * 0.5, 0.0, std::max(0.0, ceiling - h));
-                }
-                level.addImpact(flat, p, elevation, mirrored);
-                return;
-            }
+            const Int2 next = p + step(ShotStep), cell = cellOf(next);
+            if (level.blocksSight(cell.x, cell.y) || height <= 0.0 || height >= level.ceilingUnits / 100.0) return p;
             p = next;
         }
+        return std::nullopt;
+    }
+
+    void missedShot(Level &level, const Camera &camera, bool freeLook, int scenery)
+    {
+        auto &actors = level.actors;
+        const bool mirrored = actors.random.next(2) != 0; // 3e19 orients the effect before tracing.
+        Int2 position;
+        std::optional<double> hitHeight;
+        if (freeLook)
+        {
+            // The DOS direction table scales speed by approximately one half.
+            constexpr double range = (FirstShotStep + (SightCells - 1) * ShotStep) / (2.0 * Units);
+            const Double2 start(camera.x, camera.y), forward(std::cos(camera.angle), std::sin(camera.angle));
+            const double slope = std::tan(camera.pitch);
+            std::optional<double> depth;
+            if (scenery >= 0)
+            {
+                const auto &p = level.placements[scenery];
+                const double propDepth = (Double2(p.x + 0.5, p.y + 0.5) - start).dot(forward);
+                if (propDepth >= 0.0 && propDepth <= range) depth = propDepth;
+            }
+            else depth = mapHitDepth(level, camera, forward, range, slope, true);
+            if (!depth) return;
+            hitHeight = camera.elevation + 0.5 + *depth * slope;
+            // Keep the quantized effect on the visible side of the surface.
+            const Double2 point = start + forward * std::max(0.0, *depth - 1.0 / Units);
+            position = {MathUtils::roundToInt(point.x * Units), MathUtils::roundToInt(point.y * Units)};
+        }
+        else
+        {
+            const auto hit = classicShotImpact(level, camera);
+            if (!hit) return;
+            position = *hit;
+        }
+
+        const bool automatic = actors.stats.automatic(actors.weapon.type);
+        int item = automatic ? 41 : 40;
+        int variant = actors.random.next(3);
+        double elevation = automatic ? 0.30 : 0.50;
+        if (actors.weapon.type == WeaponType::M30)
+        {
+            item = 49;
+            variant = actors.stats.grenade;
+            elevation = 0.20;
+        }
+        const int first = level.itemFlats[item];
+        if (first < 0) return;
+        const int flat = first + variant;
+        if (hitHeight)
+        {
+            if (flat >= static_cast<int>(level.flats.size()) || level.flats[flat].frameCount <= 0) return;
+            const double h = level.sprites[level.flats[flat].firstSprite].height / double(Units);
+            elevation = std::clamp(*hitHeight - h * 0.5, 0.0, std::max(0.0, level.ceilingUnits / 100.0 - h));
+        }
+        level.addImpact(flat, position, elevation, mirrored);
     }
 
     void advance(Level &level, Actor &actor, int heading, int speed, EncounterEvents &events)
@@ -894,6 +961,7 @@ void Rampage::ActorSystem::step(Level &level, const Camera &camera, EncounterEve
 Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const Camera &camera, bool freeLook) const
 {
     const Int2 player = playerPosition(camera);
+    const Double2 eyeXZ = freeLook ? Double2(camera.x, camera.y) * Units : Double2(player.x, player.y);
     const Double2 forward(std::cos(camera.angle), std::sin(camera.angle));
     const double eye = (camera.elevation + 0.5) * Units;
     const double slope = freeLook ? std::tan(camera.pitch) : 0.0;
@@ -905,7 +973,8 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         const auto &p = level.placements[i];
         const auto &flat = level.flats[p.flat];
         if ((!flat.solid() && flat.threshold == 0) || (!p.floorLayer && level.walls[p.y * level.width + p.x] == 0)) continue;
-        const Int2 diff = cellCenter({p.x, p.y}) - player;
+        const Int2 center = cellCenter({p.x, p.y});
+        const Double2 diff = Double2(center.x, center.y) - eyeXZ;
         const double depth = diff.x * forward.x + diff.y * forward.y;
         if (depth <= 0 || depth >= sceneryDepth) continue;
         const Sprite &sprite = level.sprites[level.scenerySprite(p.flat)];
@@ -922,7 +991,12 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
             const int v = MathUtils::floorToInt(sprite.height - (height - p.elevation) * Units / scale);
             if (v < 0 || v >= sprite.height || !sprite.pixels[v * sprite.width + u]) continue;
         }
-        if (!sceneryVisible(level, camera, forward, depth / Units, height)) continue;
+        if (height < 0.0 || height > level.ceilingUnits / 100.0) continue;
+        const double mapDepth = depth / Units;
+        // Classic picks a projected column, so check the path to the height of this sprite.
+        const double sightSlope = freeLook ? slope : (height - eye / Units) / mapDepth;
+        const auto obstruction = mapHitDepth(level, camera, forward, mapDepth, sightSlope, freeLook);
+        if (obstruction && *obstruction < mapDepth) continue;
         target.scenery = i;
         sceneryDepth = depth;
         sceneryColumn = u;
@@ -1037,7 +1111,7 @@ bool Rampage::ActorSystem::fireRound(Level &level, const Camera &camera, bool fr
                 }
             }
         }
-        if (!broken) missedShot(level, camera, freeLook);
+        if (!broken) missedShot(level, camera, freeLook, target.scenery);
     }
     events.sounds.push_back(ppc && stats.watts <= 100 ? 40 : gun.sound);
     return true;

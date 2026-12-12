@@ -1548,6 +1548,77 @@ namespace
             throw std::runtime_error("Muzzle lighting did not brighten the room for one frame or changed the HUD");
     }
 
+    void checkShotImpacts()
+    {
+        Level level;
+        level.width = 16;
+        level.height = 3;
+        level.walls.resize(level.width * level.height);
+        level.floors.resize(level.walls.size());
+        const int wall = level.width + 3;
+        level.walls[wall] = 0x0101;
+        level.itemFlats.fill(-1);
+        level.itemFlats[40] = 0;
+        level.sprites.push_back({16, 16, std::vector<uint8_t>(16 * 16, 1)});
+        level.flats.assign(3, FlatDefinition{0, 1}); // Three Beretta spark variants.
+
+        const auto fire = [&](Camera camera, bool freeLook = true) {
+            level.impacts.clear();
+            level.actors.weapon.animation.setStateIndex(EquippedWeapon::Ready);
+            EncounterEvents events;
+            level.actors.fire(level, camera, freeLook, events);
+        };
+        const auto expect = [&](Int2 position, double elevation) {
+            if (level.impacts.size() != 1 || level.impacts.front().position != position ||
+                !MathUtils::almostEqual(level.impacts.front().elevation, elevation))
+                throw std::runtime_error("Expected shot impact at " + std::to_string(position.x) + ", " +
+                    std::to_string(position.y) + " with elevation " + std::to_string(elevation));
+        };
+        // The near face is x=384 in game units. Both distances must give the same contact.
+        fire({2.25, 1.5, 0});
+        expect({383, 192}, 0.4375);
+        fire({2.8125, 1.5, 0});
+        expect({383, 192}, 0.4375);
+        fire({2.25, 1.5, 0}, false);
+        expect({319, 192}, 0.5); // Retail stops at the last clear sample.
+        fire({4.25, 1.5, std::numbers::pi - std::atan(0.5)});
+        expect({513, 208}, 0.4375);
+        fire({2.25, 1.5, 0, std::atan(0.25)});
+        expect({383, 192}, 0.625);
+        fire({2.5, 1.5, 0, std::atan(-2.0)});
+        expect({351, 192}, 0.0);
+        fire({2.5, 1.5, 0, std::atan(2.0)});
+        expect({351, 192}, 0.875);
+
+        level.walls[wall] = 0x1801; // A platform one quarter cell high.
+        fire({2.75, 1.5, 0, std::atan(-0.5)});
+        expect({415, 192}, 0.1875);
+        level.walls[wall] = 0xD001;
+        fire({2.875, 1.25, 0});
+        expect({415, 160}, 0.4375); // The diagonal crosses the sightline at x=3.25.
+        level.walls[wall] = 0xA0C1; // A cutout on the west edge, with a solid wall behind it.
+        level.walls[wall + 1] = 0x0101;
+        level.tiles.emplace_back().fill(0);
+        fire({2.8125, 1.5, 0});
+        expect({511, 192}, 0.4375);
+        level.tiles[0][32 * TileSize + 32] = 1;
+        fire({2.8125, 1.5, 0});
+        expect({383, 192}, 0.4375);
+        level.walls[wall + 1] = 0;
+        level.walls[wall] = 0xB001;
+        auto &door = level.doors.try_emplace(wall, level, 3, 1).first->second;
+        door.facing = VoxelFacing2D::NegativeX;
+        fire({2.8125, 1.5, 0});
+        expect({447, 192}, 0.4375); // The closed panel runs through the center of the cell.
+        level.walls[wall] = 0x8003;
+        level.flats.push_back({0, 1, 1}); // Solid, indestructible prop.
+        level.placements.push_back({3, 1, 3, 0.4375, false});
+        fire({2.8125, 1.5, 0});
+        expect({447, 192}, 0.4375);
+        fire({4.25, 1.5, 0});
+        if (!level.impacts.empty()) throw std::runtime_error("Shot into open space created an impact");
+    }
+
     void checkScenery(Game &game, Display &display, const fs::path &directory)
     {
         auto &level = *game.level;
@@ -2433,6 +2504,7 @@ namespace
         checkDoor(game, display, {14, 34}, ArenaDoorType::Sliding);
         checkLevelInteractions(game, display);
         checkSavedGames(game, display, saves);
+        checkShotImpacts();
         checkScenery(game, display, saves);
         checkFloorTwoEquipment(game, display, saves);
         checkAutofire(game);
