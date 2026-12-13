@@ -28,6 +28,7 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sdl2-re/CMakeLists.txt")
 endif()
 include(CTest)
 option(SDL2_RE_LAUNCHER "Build Rampage with the Slint launcher and binding editor" OFF)
+set(SDL2_RE_MT32 ON)
 add_subdirectory(sdl2-re)
 add_subdirectory(components)
 set(src OpenTESArena/src)
@@ -39,6 +40,7 @@ add_library(rampage-game OBJECT
     ${src}/Rampage/GameplayHud.cpp
     ${src}/Rampage/MenuArt.cpp
     ${src}/Rampage/Music.cpp
+    ${src}/Rampage/Mt32Music.cpp
     ${src}/Rampage/Level.cpp
     ${src}/Rampage/Lighting.cpp
     ${src}/Rampage/LevelRenderer.cpp
@@ -59,7 +61,8 @@ add_library(rampage-game OBJECT
     ${src}/Assets/TextureAsset.cpp
     ${src}/Audio/AudioManager.cpp)
 target_include_directories(rampage-game PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" ${SDL2_INCLUDE_DIR})
-target_link_libraries(rampage-game PUBLIC components ${SDL2_LIBRARY} PNG::PNG ADLMIDI sdl2-re-input)
+target_include_directories(rampage-game PRIVATE "${adlmidi_SOURCE_DIR}/src/midiseq")
+target_link_libraries(rampage-game PUBLIC components ${SDL2_LIBRARY} PNG::PNG ADLMIDI sdl2-re-input sdl2-re-mt32)
 if(WIN32)
     target_link_libraries(rampage-game PUBLIC shell32)
 endif()

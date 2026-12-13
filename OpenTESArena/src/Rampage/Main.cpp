@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include <png.h>
+#include <sdl2-re/mt32.h>
 #include "SDL.h"
 #include "Cinematic.h"
 #include "Controls.h"
@@ -67,6 +68,7 @@ namespace
         int toggleY, stepsY;
         double volume;
         bool enabled = true;
+        bool available = true;
 
         double gain() const { return enabled ? volume : 0.0; }
 
@@ -81,6 +83,7 @@ namespace
 
         bool click(Int2 point)
         {
+            if (!available) return false;
             if (Rect(11, toggleY - 2, 67, 9).contains(point))
             {
                 enabled = !enabled;
@@ -110,7 +113,7 @@ namespace
                     }
                 }
             };
-            if (enabled)
+            if (available && enabled)
             {
                 light(13, toggleY);
                 const int volumeStep = MathUtils::roundToInt(127.0 * volume);
@@ -283,13 +286,13 @@ namespace
             switch (sequence)
             {
             case Cinematic::DemoLogo:
-            case Cinematic::Logos: audio.playMusic("LOGO.XFM", false); break;
+            case Cinematic::Logos: audio.playMusic("LOGO", false); break;
             case Cinematic::DemoExit: break;
             case Cinematic::DemoDefeat:
             case Cinematic::Intro:
-            case Cinematic::Defeat: audio.playMusic("INTRO.XFM", true); break;
+            case Cinematic::Defeat: audio.playMusic("INTRO", true); break;
             case Cinematic::Briefing: break; // The menu click and music continue under the briefing.
-            case Cinematic::Ending: audio.playMusic("WIN.XFM", false); break;
+            case Cinematic::Ending: audio.playMusic("WIN", false); break;
             case Cinematic::Assembly:
                 audio.stopMusic();
                 audio.playSoundOneShot("VTECDONE.VOC");
@@ -304,7 +307,7 @@ namespace
             returnFromSetup = Screen::MainMenu;
             message.clear();
             audio.stopSounds();
-            audio.playMusic("INTRO.XFM", true);
+            audio.playMusic("INTRO", true);
         }
 
         void scanFloor()
@@ -1122,8 +1125,8 @@ namespace
         game.freeLook = display.modernInterface;
         game.music.load(display.options.getAudio_MusicVolume());
         game.sound.load(display.options.getAudio_SoundVolume());
-        AdLibDevice::init();
-        game.audio.init(game.music.gain(), game.sound.gain(), 16, 0, false, "", "");
+        game.sound.available = bindings.soundDevice != "off";
+        game.audio.init(game.music.gain(), game.sound.gain(), 16, 0, false, "", "", game.sound.available);
         game.playCinematic(Cinematic::Logos);
         int savedVolumeRevision = game.volumeRevision;
         bool focused = (SDL_GetWindowFlags(display.window.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
@@ -2541,14 +2544,16 @@ namespace
         }
     }
 
-    void checkEncounterMusic(int floor)
+    void checkEncounterMusic(int floor, bool mt32)
     {
         auto &device = MidiDevice::get();
         auto score = device.open(explorationMusic(floor));
-        auto walk = device.open(explorationMusic(floor));
-        auto combat = device.open("COMBAT_1.XFM");
-        if (!score || !walk || !combat) throw std::runtime_error("Missing encounter music");
-        for (auto *song : {score.get(), walk.get(), combat.get()}) song->setLoop(true);
+        // Munt models hardware pitch-timer jitter. Only the FM synth has sample-identical reference streams.
+        auto walk = mt32 ? nullptr : device.open(explorationMusic(floor));
+        auto combat = mt32 ? nullptr : device.open("COMBAT_1");
+        if (!score || (!mt32 && (!walk || !combat))) throw std::runtime_error("Missing encounter music");
+        for (auto *song : {score.get(), walk.get(), combat.get()})
+            if (song) song->setLoop(true);
 
         using Tick = std::array<int16_t, 800>; // One 120 Hz XMIDI tick at 48 kHz, stereo.
         const auto readTick = [](MidiSong &song) {
@@ -2564,38 +2569,42 @@ namespace
         {
             if (tick == 90) setCombatMusic(score.get(), 1);
             if (tick == 91) setCombatMusic(score.get(), 0);
-            paused = readTick(*walk);
+            if (walk) paused = readTick(*walk);
+            const bool inCombat = currentMusicCue(score.get()) == 1;
             playing = readTick(*score);
-            if (playing != paused) break;
+            if (inCombat) break;
+            if (walk && playing != paused) throw std::runtime_error("Exploration music diverged before combat");
         }
-        if (std::abs(tick - nextBar) > 2 || playing != readTick(*combat))
+        if (std::abs(tick - nextBar) > 2 || (combat && playing != readTick(*combat)))
             throw std::runtime_error("Combat did not start on the walking bar line");
 
         for (tick = 1; tick < 6980; ++tick)
         {
             if (tick == 3000) setCombatMusic(score.get(), 2);
             if (tick == 3300) setCombatMusic(score.get(), 0); // After the first CC119 at tick 3277.
+            const bool walkingAgain = currentMusicCue(score.get()) == 0;
             playing = readTick(*score);
-            if (playing != readTick(*combat)) break;
+            if (walkingAgain) break;
+            if (combat && playing != readTick(*combat)) throw std::runtime_error("Combat music diverged before its return marker");
         }
         // COMBAT_1 loops from tick 3494 to 14. The second marker authorizes the return.
-        if (std::abs(tick - 6974) > 2 || playing != paused)
+        if (std::abs(tick - 6974) > 2 || (walk && playing != paused))
             throw std::runtime_error("Combat music missed its return marker");
-        for (int i = 0; i < 120; ++i)
+        for (int i = 0; walk && i < 120; ++i)
             if (readTick(*score) != readTick(*walk))
                 throw std::runtime_error("Exploration music lost its position during combat");
     }
 
-    void checkAudio(int floor)
+    void checkAudio(int floor, bool mt32)
     {
         auto &vfs = VFS::Manager::get();
-        const auto cues = vfs.listFilesWithExtension("xfm");
+        const std::string ext = mt32 ? ".XMI" : ".XFM";
+        const auto cues = vfs.listFilesWithExtension(mt32 ? "xmi" : "xfm");
         const auto effects = vfs.listFilesWithExtension("voc");
-        if (!vfs.exists("INTRO.XFM") || !vfs.exists(explorationMusic(floor).c_str()) || !vfs.exists("CLICK.VOC"))
+        if (!vfs.exists(("INTRO" + ext).c_str()) || !vfs.exists((explorationMusic(floor) + ext).c_str()) || !vfs.exists("CLICK.VOC"))
         {
             throw std::runtime_error("Missing retail menu or opening-level audio");
         }
-        AdLibDevice::init();
         for (const std::string &name : cues)
         {
             auto song = MidiDevice::get().open(name);
@@ -2623,7 +2632,7 @@ namespace
                 throw std::runtime_error("Could not render audible music from " + name);
             }
         }
-        checkEncounterMusic(floor);
+        checkEncounterMusic(floor, mt32);
         for (const std::string &name : effects)
         {
             VOCFile effect;
@@ -2632,7 +2641,7 @@ namespace
                 throw std::runtime_error("Could not decode " + name);
             }
         }
-        std::cout << "Audio verified (" << cues.size() << " FM cues, " << effects.size() << " sound effects)\n";
+        std::cout << "Audio verified (" << cues.size() << (mt32 ? " MT-32" : " FM") << " cues, " << effects.size() << " sound effects)\n";
     }
 
     uint32_t layerHash(const std::vector<uint16_t> &words)
@@ -2680,15 +2689,23 @@ int main(int argc, char **argv)
     try
     {
         fs::path path, saves;
+        std::optional<fs::path> romDirectory;
+        std::optional<bool> useMt32;
+        std::optional<std::string_view> soundDevice;
         std::optional<int> startFloor;
         bool check = false, modern = false, unlockCheats = false;
         bool launcher = launchSettings != nullptr;
         auto windowMode = RenderWindowMode::Window;
         const std::string usage = std::string("Usage: rampage ") + (launcher ? "[--launcher | --play]" : "[--play]") +
-            " [--modern] [--fullscreen] [--cheats] [--check] [--saves-dir DIR] [@N] [game data directory]";
+            " [--modern] [--fullscreen] [--music adlib|mt32] [--sound digital|off] [--mt32-roms DIR] [--cheats] [--check] [--saves-dir DIR] [@N] [game data directory]";
         for (int i = 1; i < argc; ++i)
         {
             const std::string_view arg(argv[i]);
+            const auto value = [&](std::string_view option) -> std::string_view {
+                if (arg.size() > option.size() + 1) return arg.substr(option.size() + 1);
+                if (arg == option && i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) return argv[++i];
+                throw std::runtime_error(std::string(option) + " needs a value");
+            };
             if (arg == "--launcher") launcher = true;
             else if (arg == "--play") launcher = false;
             else if (arg == "--check")
@@ -2707,6 +2724,24 @@ int main(int argc, char **argv)
             {
                 unlockCheats = true;
             }
+            else if (arg == "--music" || arg.starts_with("--music="))
+            {
+                const auto device = value("--music");
+                if (device != "adlib" && device != "mt32") throw std::runtime_error("--music expects adlib or mt32");
+                useMt32 = device == "mt32";
+            }
+            else if (arg == "--sound" || arg.starts_with("--sound="))
+            {
+                const auto device = value("--sound");
+                if (device != "digital" && device != "off") throw std::runtime_error("--sound expects digital or off");
+                soundDevice = device;
+            }
+            else if (arg == "--mt32-roms" || arg.starts_with("--mt32-roms="))
+            {
+                const auto dir = value("--mt32-roms");
+                if (dir.empty()) throw std::runtime_error("--mt32-roms needs a directory");
+                romDirectory = fs::absolute(std::u8string(dir.begin(), dir.end()));
+            }
             else if (arg == "--saves-dir")
             {
                 if (++i == argc || std::string_view(argv[i]).starts_with("--"))
@@ -2721,6 +2756,9 @@ int main(int argc, char **argv)
                 std::cout << "  --play     Start the game directly.\n"
                              "  --modern   Use Vulkan with mouselook and show the objective arrow.\n"
                              "  --fullscreen   Start in borderless fullscreen at the desktop resolution.\n"
+                             "  --music adlib|mt32   Select the music device.\n"
+                             "  --sound digital|off  Play the original digital sound effects (default), or turn effects off.\n"
+                             "  --mt32-roms DIR      Use MT-32 or CM-32L ROMs from this folder (selects MT-32 by default).\n"
                              "  --cheats   Unlock the Ctrl+1 through Ctrl+5 shortcuts in new and loaded games.\n"
                              "  --check    Verify the selected edition's game data and gameplay, then exit.\n"
                              "  @N         Start on floor N (retail 1 through 32, demo 4).\n"
@@ -2746,18 +2784,22 @@ int main(int argc, char **argv)
             }
         }
         auto bindings = defaultControls();
-        if (!check)
+        fs::path file;
+        if (!check || (useMt32.value_or(false) && !romDirectory))
         {
-            const auto file = sdl2re::preferenceFile("OpenTRArena", "controls");
+            file = sdl2re::preferenceFile("OpenTRArena", "controls");
             bindings.load(file);
-            if (launcher)
-            {
-                if (!launchSettings)
-                    throw std::runtime_error("Build the control editor with 'make modern-gui' and run rampage-gui");
-                bool fullscreen = windowMode == RenderWindowMode::BorderlessFullscreen;
-                if (!launchSettings(bindings, file, path, modern, fullscreen)) return EXIT_SUCCESS;
-                windowMode = fullscreen ? RenderWindowMode::BorderlessFullscreen : RenderWindowMode::Window;
-            }
+        }
+        if (romDirectory) bindings.mt32Roms = *romDirectory;
+        if (useMt32 || romDirectory) bindings.flags["mt32"] = useMt32.value_or(true);
+        if (soundDevice) bindings.soundDevice = *soundDevice;
+        if (!check && launcher)
+        {
+            if (!launchSettings)
+                throw std::runtime_error("Build the control editor with 'make modern-gui' and run rampage-gui");
+            bool fullscreen = windowMode == RenderWindowMode::BorderlessFullscreen;
+            if (!launchSettings(bindings, file, path, modern, fullscreen)) return EXIT_SUCCESS;
+            windowMode = fullscreen ? RenderWindowMode::BorderlessFullscreen : RenderWindowMode::Window;
         }
         const auto data = findGameData(path);
         VFS::Manager::get().initialize(data.directory);
@@ -2779,9 +2821,22 @@ int main(int argc, char **argv)
             saves = pref.get();
         }
         auto game = std::make_unique<Game>(saves, unlockCheats, data.edition);
+        std::shared_ptr<const sdl2re::Mt32Roms> roms;
+        if (bindings.flags["mt32"])
+        {
+            auto detected = std::make_shared<sdl2re::Mt32Roms>(sdl2re::Mt32Roms::scan(bindings.mt32Roms));
+            if (detected->ready() && detected->open(MusicDevice::SampleRate)) roms = std::move(detected);
+            else
+            {
+                const std::string reason = detected->ready() ? "Could not initialize the Roland synthesizer." : detected->detail;
+                if (check) throw std::runtime_error(reason);
+                std::cerr << "MT-32: " << reason << " Using AdLib.\n";
+            }
+        }
+        MusicDevice::init(roms);
         if (check)
         {
-            checkAudio(data.edition == Edition::Demo ? 4 : 1);
+            checkAudio(data.edition == Edition::Demo ? 4 : 1, roms != nullptr);
             checkRenderers(*game, modern, saves);
             if (data.edition == Edition::Demo)
                 std::cout << "Demo menu, equipment, V-Tec pickup and exit verified\n";

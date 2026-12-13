@@ -472,9 +472,10 @@ AudioManager::~AudioManager()
 }
 
 void AudioManager::init(double musicVolume, double soundVolume, int maxChannels, int resamplingOption,
-	bool is3D, const std::string &midiConfig, const std::string &audioDataPath)
+	bool is3D, const std::string &midiConfig, const std::string &audioDataPath, bool enableSoundEffects)
 {
 	DebugLog("Initializing.");
+	mSoundEffectsEnabled = enableSoundEffects;
 
 #ifdef HAVE_WILDMIDI
 	WildMidiDevice::init(midiConfig);
@@ -542,6 +543,8 @@ void AudioManager::init(double musicVolume, double soundVolume, int maxChannels,
 	this->setSoundVolume(soundVolume);
 	this->setListenerPosition(Double3::Zero);
 	this->setListenerOrientation(Double3::UnitX, Double3::UnitY);
+
+	if (!mSoundEffectsEnabled) return;
 
 	// Load single-instance sounds file, a new feature with this engine since the one-sound-at-a-time limit no longer exists.
 	TextLinesFile singleInstanceSoundsFile;
@@ -1108,6 +1111,7 @@ void AudioManager::setSoundPosition(SoundInstanceID instID, const Double3 &posit
 
 void AudioManager::playSound(SoundInstanceID instID)
 {
+	if (!mSoundEffectsEnabled) return;
 	SoundInstance &soundInst = this->soundInstancesPool.get(instID);
 	const std::string &soundFilename = soundInst.filename;
 	
@@ -1170,6 +1174,7 @@ void AudioManager::stopSound(SoundInstanceID instID)
 
 void AudioManager::playSoundOneShot(const std::string &filename, const Double3 &position)
 {
+	if (!mSoundEffectsEnabled) return;
 	constexpr bool isOneShot = true;
 	constexpr bool is3D = true;
 	const SoundInstanceID instID = this->allocateSound(filename, isOneShot, is3D);
@@ -1185,7 +1190,7 @@ void AudioManager::playSoundOneShot(const std::string &filename, const Double3 &
 
 void AudioManager::playSoundOneShot(const std::string &filename)
 {
-	if (mFreeSources.empty() || !mSoundBuffers.contains(filename))
+	if (!mSoundEffectsEnabled || mFreeSources.empty() || !mSoundBuffers.contains(filename))
 	{
 		return;
 	}

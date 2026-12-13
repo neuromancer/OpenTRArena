@@ -39,10 +39,16 @@ The Linux build targets Ubuntu 24.04 x86-64 or a compatible desktop system.
 Modern mode uses the system graphics driver on Windows and Linux and the
 bundled MoltenVK runtime on macOS.
 
+For Roland music, select Roland MT-32 under Music and use MT-32 ROMs… to
+choose your folder of MT-32 or CM-32L control and PCM ROMs. The standalone
+player also accepts --mt32-roms DIR.
+Sound controls effects separately. Choose Digital for the original sampled
+effects or Off to hear just the music. The player also accepts --sound off.
+
 Controls, credits and build instructions:
 https://github.com/neuromancer/OpenTRArena#readme
 
 The matching source is available from the release tag. LICENSE.txt covers
 the port's source. The licenses directory contains notices for the bundled
-libraries, including the GPL-3.0 sdl2-re launcher, Slint and libADLMIDI. CMake pins the
-libADLMIDI source revision in cmake/Rampage.cmake.
+libraries, including the GPL-3.0 sdl2-re launcher, Slint, libADLMIDI and
+Munt's libmt32emu.

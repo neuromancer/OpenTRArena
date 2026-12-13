@@ -68,6 +68,7 @@ private:
 
 	float mMusicVolume;
 	float mSfxVolume;
+	bool mSoundEffectsEnabled = true;
 	bool mHasResamplerExtension; // Whether AL_SOFT_source_resampler is supported.
 
 	ALint mResampler;
@@ -105,7 +106,7 @@ public:
 	~AudioManager();
 
     void init(double musicVolume, double soundVolume, int maxChannels, int resamplingOption,
-		bool is3D, const std::string &midiConfig, const std::string &audioDataPath);
+		bool is3D, const std::string &midiConfig, const std::string &audioDataPath, bool enableSoundEffects = true);
 
 	static constexpr double MIN_VOLUME = 0.0;
 	static constexpr double MAX_VOLUME = 1.0;

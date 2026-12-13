@@ -30,6 +30,10 @@ Open the launcher and choose a detected installation or mounted CD. If yours isn
 
 **Modern mode** starts enabled in the release builds. It gives you widescreen Vulkan graphics and mouselook. Clear it for the classic 4:3 view and keyboard turning. Pass `--play` to skip the launcher or `--help` to list the options.
 
+For the original Roland score, select **Roland MT-32** under **Music**, then **MT-32 ROMs…** and choose the folder containing your MT-32 or CM-32L control and PCM ROMs. The launcher identifies the pair. From the command line, use `--mt32-roms "/path/to/roms"`.
+
+**Sound** controls effects independently. **Digital** plays Rampage’s original sampled effects. Choose **Off** or pass `--sound off` to hear just the music. The in-game **Setup** menu has separate music and effects volume controls.
+
 ## Controls
 
 Rebind gameplay controls in the launcher’s **Keyboard and mouse** and **Controller** tabs.

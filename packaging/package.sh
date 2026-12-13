@@ -32,6 +32,9 @@ for notice in LICENSE LICENSE.GPL-3.txt LICENSE.LGPL-2.1.txt src/chips/LICENSE.t
     cp "$adlmidi/$notice" "$stage/licenses/libADLMIDI/$notice"
 done
 
+mkdir -p "$stage/licenses/libmt32emu"
+cp "$build"/_deps/munt-src/mt32emu/{AUTHORS.txt,COPYING.txt,COPYING.LESSER.txt} "$stage/licenses/libmt32emu/"
+
 case "$target" in
 linux-x86_64)
     cp "$build/rampage" "$stage/rampage"

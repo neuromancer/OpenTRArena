@@ -91,7 +91,7 @@ bool Rampage::Cinematic::next(Frame &output, AudioManager &audio)
         {
             if (tryLoadScreen(entry.name, output))
             {
-                if (sequence == DemoExit && clip == 1) audio.playMusic("LOGO.XFM", false);
+                if (sequence == DemoExit && clip == 1) audio.playMusic("LOGO", false);
                 frame = -1;
                 remaining = entry.hold * 18 * BiosTick;
                 ++revision;
