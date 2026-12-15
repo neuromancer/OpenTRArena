@@ -19,7 +19,7 @@ namespace Rampage
     class LevelRenderer
     {
       public:
-        LevelRenderer(Renderer &renderer, const Level &level);
+        LevelRenderer(Renderer &renderer, const Level &level, int renderThreadsMode);
         ~LevelRenderer();
         void draw(const Level &level, const RenderCamera &camera, double angle, const UiDrawCommandList &ui);
 

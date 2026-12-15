@@ -807,6 +807,7 @@ namespace
             options.setGraphics_GraphicsAPI(static_cast<int>(RenderBackendType::Sdl2DSoft3D));
             options.setGraphics_ModernInterface(false);
             options.setGraphics_ResolutionScale(1.0);
+            options.setGraphics_RenderThreadsMode(1);
             options.setGraphics_VerticalFOV(MathUtils::radToDeg(2.0 * std::atan(0.5)));
             options.setAudio_MusicVolume(DefaultMusicVolume);
             options.setAudio_SoundVolume(DefaultSoundVolume);
@@ -848,7 +849,8 @@ namespace
                 data = root / "../data";
             }
             const std::string assets = data.string() + "/";
-            if (!renderer.init(&window, backend, resolution, 1, DitheringMode::None, false, assets))
+            if (!renderer.init(&window, backend, resolution, options.getGraphics_RenderThreadsMode(),
+                               DitheringMode::None, false, assets))
             {
                 throw std::runtime_error(
                     vulkan
@@ -889,7 +891,7 @@ namespace
             {
                 if (!scene || levelGeneration != game.levelGeneration)
                 {
-                    scene = std::make_unique<LevelRenderer>(renderer, *game.level);
+                    scene = std::make_unique<LevelRenderer>(renderer, *game.level, options.getGraphics_RenderThreadsMode());
                     hud = std::make_unique<GameplayHud>(renderer, *game.level, objectiveHintAvailable);
                     levelGeneration = game.levelGeneration;
                 }

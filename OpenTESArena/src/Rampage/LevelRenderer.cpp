@@ -184,7 +184,7 @@ namespace
     }
 } // namespace
 
-Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
+Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level, int renderThreadsMode)
     : renderer(renderer)
 {
     const auto texture = [&](int w, int h, int stride) {
@@ -234,7 +234,8 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level)
     const int dither = checked(RendererUtils::allocDitherTexture(DitheringMode::None, renderer));
     textures.emplace_back(dither, renderer);
     const int lights = checked(renderer.createUniformBufferLights(1));
-    settings.init(Colors::Black, 1.0, lights, 0, 0.0, paletteID, lightTable, dither, dither, 1, DitheringMode::None);
+    settings.init(Colors::Black, 1.0, lights, 0, 0.0, paletteID, lightTable, dither, dither, renderThreadsMode,
+                  DitheringMode::None);
     for (int i = 0; i < static_cast<int>(spriteShades.size()); ++i)
     {
         spriteShades[i] = checked(renderer.createMaterialInstance());
