@@ -29,9 +29,14 @@ namespace Rampage
             RenderDrawCall call;
             BoundingBox3D bounds;
         };
+        struct SpriteMaterial
+        {
+            ScopedObjectTextureRef texture;
+            RenderMaterialID id = -1;
+        };
         Renderer &renderer;
         std::vector<ScopedObjectTextureRef> textures;
-        std::vector<RenderMaterialID> spriteMaterials;
+        std::vector<SpriteMaterial> spriteMaterials;
         SceneLighting lighting;
         std::array<ObjectTextureID, static_cast<int>(LitSurface::Count)> lightMaps;
         std::array<RenderMaterialInstanceID, SceneLighting::ShadeCount> spriteShades;
@@ -49,6 +54,7 @@ namespace Rampage
 
         void buildSurfaces(const Level &level);
         RenderMaterialID surfaceMaterial(int tile, bool cutout, LitSurface surface);
+        RenderMaterialID spriteMaterial(int index, const Sprite &sprite);
         int drawDoors(const Level &level, const RenderCamera &camera);
     };
 } // namespace Rampage

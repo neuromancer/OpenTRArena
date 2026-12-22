@@ -3,8 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
-#include <tuple>
 #include <stdexcept>
+#include <tuple>
+#include <utility>
 
 #include "../Math/MathUtils.h"
 #include "../Rendering/RenderCamera.h"
@@ -50,6 +51,14 @@ namespace
             throw std::runtime_error("Could not allocate a Rampage scene resource");
         }
         return id;
+    }
+
+    ScopedObjectTextureRef uploadIndexedTexture(Renderer &renderer, int width, int height, Span<const uint8_t> pixels)
+    {
+        const ObjectTextureID id = checked(renderer.createObjectTexture(width, height, 1));
+        ScopedObjectTextureRef texture(id, renderer);
+        if (!renderer.populateObjectTexture8Bit(id, pixels)) throw std::runtime_error("Could not upload a retail texture");
+        return texture;
     }
 
     auto makeSurfaces(const Level &level)
@@ -185,7 +194,7 @@ namespace
 } // namespace
 
 Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level, int renderThreadsMode)
-    : renderer(renderer)
+    : renderer(renderer), spriteMaterials(level.sprites.size())
 {
     const auto texture = [&](int w, int h, int stride) {
         const int id = checked(renderer.createObjectTexture(w, h, stride));
@@ -193,17 +202,9 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level, in
         return id;
     };
     const auto image = [&](int w, int h, Span<const uint8_t> pixels) {
-        const int id = texture(w, h, 1);
-        if (!renderer.populateObjectTexture8Bit(id, pixels)) throw std::runtime_error("Could not upload a retail texture");
-        return id;
+        return textures.emplace_back(uploadIndexedTexture(renderer, w, h, pixels)).get();
     };
     for (const Tile &tile : level.tiles) image(TileSize, TileSize, tile);
-    for (const Sprite &sprite : level.sprites)
-    {
-        if (sprite.pixels.empty()) { spriteMaterials.push_back(-1); continue; }
-        const int id = image(sprite.width, sprite.height, sprite.pixels);
-        spriteMaterials.push_back(makeMaterial(renderer, {&id, 1}, true, true));
-    }
     for (int i = 0; i < static_cast<int>(lightMaps.size()); ++i)
     {
         const int size = lighting.mapSize(static_cast<LitSurface>(i));
@@ -270,12 +271,9 @@ Rampage::LevelRenderer::~LevelRenderer()
     }
     if (mirroredTexCoords >= 0) renderer.freeVertexAttributeBuffer(mirroredTexCoords);
     if (movingTransformBuffer >= 0) renderer.freeUniformBuffer(movingTransformBuffer);
-    for (int material : spriteMaterials)
+    for (const SpriteMaterial &material : spriteMaterials)
     {
-        if (material >= 0)
-        {
-            renderer.freeMaterial(material);
-        }
+        if (material.id >= 0) renderer.freeMaterial(material.id);
     }
     for (const auto &[key, id] : surfaceMaterials) renderer.freeMaterial(id);
     for (int id : spriteShades) renderer.freeMaterialInstance(id);
@@ -292,6 +290,19 @@ RenderMaterialID Rampage::LevelRenderer::surfaceMaterial(int tile, bool cutout, 
         it->second = makeMaterial(renderer, ids, false, cutout);
     }
     return it->second;
+}
+
+RenderMaterialID Rampage::LevelRenderer::spriteMaterial(int index, const Sprite &sprite)
+{
+    SpriteMaterial &material = spriteMaterials[index];
+    if (material.id < 0)
+    {
+        auto texture = uploadIndexedTexture(renderer, sprite.width, sprite.height, sprite.pixels);
+        const ObjectTextureID textureID = texture.get();
+        material.id = makeMaterial(renderer, {&textureID, 1}, true, true);
+        material.texture = std::move(texture);
+    }
+    return material.id;
 }
 
 void Rampage::LevelRenderer::buildSurfaces(const Level &level)
@@ -388,6 +399,7 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     int drawn = drawDoors(level, camera);
     const auto drawSprite = [&](int id, Double3 feet, double scale = 1.0, bool mirrored = false, bool fullBright = false) {
         const Sprite &sprite = level.sprites[id];
+        if (sprite.pixels.empty()) return;
         const double w = sprite.width * scale / 128.0, h = sprite.height * scale / 128.0;
         BoundingBox3D bounds;
         bounds.init(feet + Double3(0, h * 0.5, 0), w, h, w);
@@ -397,7 +409,8 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         movingTransforms[drawn] = billboardTransform(feet, sprite, origin, rotation, scale);
         const Int2 position(MathUtils::roundToInt(feet.x * 128), MathUtils::roundToInt(feet.z * 128));
         const int shade = fullBright ? 0 : lighting.spriteShade(position);
-        auto call = makeCall(billboard, spriteMaterials[id], spriteShades[shade], movingTransformBuffer, drawn++);
+        const RenderMaterialID material = spriteMaterial(id, sprite);
+        auto call = makeCall(billboard, material, spriteShades[shade], movingTransformBuffer, drawn++);
         if (mirrored) call.texCoordBufferID = mirroredTexCoords;
         visible.push_back(call);
     };
