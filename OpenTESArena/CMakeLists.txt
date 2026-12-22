@@ -727,8 +727,11 @@ IF (WIN32)
 ENDIF()
 
 ADD_CUSTOM_COMMAND(TARGET otesa POST_BUILD
+    COMMAND ${CMAKE_COMMAND} "-DSOURCE_UI_DIR=${TES_DATA_FOLDER}/ui" "-DOUTPUT_UI_DIR=${TES_EXECUTABLE_RESOURCES_FOLDER}/data/ui"
+        -P "${CMAKE_SOURCE_DIR}/cmake/RemoveRetiredArenaPopups.cmake"
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${TES_DATA_FOLDER} ${TES_EXECUTABLE_RESOURCES_FOLDER}/data
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${TES_OPTIONS_FOLDER} ${TES_EXECUTABLE_RESOURCES_FOLDER}/options)
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${TES_OPTIONS_FOLDER} ${TES_EXECUTABLE_RESOURCES_FOLDER}/options
+    VERBATIM)
 
 IF (WIN32)
     # @todo this doesn't seem to work because SDL2/OpenAL Soft/WildMIDI are not 'imported' libraries with a defined .dll

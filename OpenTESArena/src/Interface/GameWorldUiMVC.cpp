@@ -251,75 +251,6 @@ std::string GameWorldUiModel::getPlayerPositionText(Game &game)
 	return str;
 }
 
-std::optional<GameWorldUiButtonType> GameWorldUiModel::getHoveredButtonType(Game &game)
-{
-	const Options &options = game.options;
-	const bool modernInterface = options.getGraphics_ModernInterface();
-	if (modernInterface)
-	{
-		return std::nullopt;
-	}
-
-	const Window &window = game.window;
-	const auto &inputManager = game.inputManager;
-	const Int2 mousePosition = inputManager.getMousePosition();
-	const Int2 classicPosition = window.nativeToOriginal(mousePosition);
-	for (int i = 0; i < GameWorldUiModel::BUTTON_COUNT; i++)
-	{
-		const GameWorldUiButtonType buttonType = static_cast<GameWorldUiButtonType>(i);
-		const Rect buttonRect = GameWorldUiView::getButtonRect(buttonType);
-		if (buttonRect.contains(classicPosition))
-		{
-			return buttonType;
-		}
-	}
-
-	return std::nullopt;
-}
-
-bool GameWorldUiModel::isButtonTooltipAllowed(GameWorldUiButtonType buttonType, Game &game)
-{
-	if (buttonType == GameWorldUiButtonType::Magic)
-	{
-		const Player &player = game.player;
-		const CharacterClassLibrary &charClassLibrary = CharacterClassLibrary::getInstance();
-		const CharacterClassDefinitionID charClassDefID = player.charClassDefID;
-		const CharacterClassDefinition &charClassDef = charClassLibrary.getDefinition(charClassDefID);
-		return charClassDef.castsMagic;
-	}
-	else
-	{
-		return true;
-	}
-}
-
-std::string GameWorldUiModel::getButtonTooltip(GameWorldUiButtonType buttonType)
-{
-	switch (buttonType)
-	{
-	case GameWorldUiButtonType::CharacterSheet:
-		return "Character Sheet";
-	case GameWorldUiButtonType::ToggleWeapon:
-		return "Draw/Sheathe Weapon";
-	case GameWorldUiButtonType::Map:
-		return "Automap/World Map";
-	case GameWorldUiButtonType::Steal:
-		return "Steal";
-	case GameWorldUiButtonType::Status:
-		return "Status";
-	case GameWorldUiButtonType::Magic:
-		return "Spells";
-	case GameWorldUiButtonType::Logbook:
-		return "Logbook";
-	case GameWorldUiButtonType::UseItem:
-		return "Use Item";
-	case GameWorldUiButtonType::Camp:
-		return "Camp";
-	default:
-		DebugUnhandledReturnMsg(std::string, std::to_string(static_cast<int>(buttonType)));
-	}
-}
-
 void GameWorldUiModel::setFreeLookActive(Game &game, bool active)
 {
 	// Set relative mouse mode. When enabled, this freezes the hardware cursor in place but relative motion
@@ -624,106 +555,9 @@ Rect GameWorldUiView::scaleClassicCursorRectToNative(int rectIndex, double xScal
 		MathUtils::ceilToInt(static_cast<double>(classicRect.height) * yScale));
 }
 
-Rect GameWorldUiView::getCharacterSheetButtonRect()
-{
-	return Rect(14, 166, 40, 29);
-}
-
-Rect GameWorldUiView::getPlayerPortraitRect()
-{
-	return GameWorldUiView::getCharacterSheetButtonRect();
-}
-
-Rect GameWorldUiView::getWeaponSheathButtonRect()
-{
-	return Rect(88, 151, 29, 22);
-}
-
-Rect GameWorldUiView::getMapButtonRect()
-{
-	return Rect(118, 151, 29, 22);
-}
-
-Rect GameWorldUiView::getStealButtonRect()
-{
-	return Rect(147, 151, 29, 22);
-}
-
-Rect GameWorldUiView::getStatusButtonRect()
-{
-	return Rect(177, 151, 29, 22);
-}
-
-Rect GameWorldUiView::getMagicButtonRect()
-{
-	return Rect(88, 175, 29, 22);
-}
-
-Rect GameWorldUiView::getLogbookButtonRect()
-{
-	return Rect(118, 175, 29, 22);
-}
-
-Rect GameWorldUiView::getUseItemButtonRect()
-{
-	return Rect(147, 175, 29, 22);
-}
-
-Rect GameWorldUiView::getCampButtonRect()
-{
-	return Rect(177, 175, 29, 22);
-}
-
-Rect GameWorldUiView::getScrollUpButtonRect()
-{
-	return Rect(208, ArenaRenderUtils::SCENE_VIEW_HEIGHT + 3, 9, 9);
-}
-
-Rect GameWorldUiView::getScrollDownButtonRect()
-{
-	return Rect(208, ArenaRenderUtils::SCENE_VIEW_HEIGHT + 44, 9, 9);
-}
-
-Rect GameWorldUiView::getButtonRect(GameWorldUiButtonType buttonType)
-{
-	switch (buttonType)
-	{
-	case GameWorldUiButtonType::CharacterSheet:
-		return GameWorldUiView::getCharacterSheetButtonRect();
-	case GameWorldUiButtonType::ToggleWeapon:
-		return GameWorldUiView::getWeaponSheathButtonRect();
-	case GameWorldUiButtonType::Map:
-		return GameWorldUiView::getMapButtonRect();
-	case GameWorldUiButtonType::Steal:
-		return GameWorldUiView::getStealButtonRect();
-	case GameWorldUiButtonType::Status:
-		return GameWorldUiView::getStatusButtonRect();
-	case GameWorldUiButtonType::Magic:
-		return GameWorldUiView::getMagicButtonRect();
-	case GameWorldUiButtonType::Logbook:
-		return GameWorldUiView::getLogbookButtonRect();
-	case GameWorldUiButtonType::UseItem:
-		return GameWorldUiView::getUseItemButtonRect();
-	case GameWorldUiButtonType::Camp:
-		return GameWorldUiView::getCampButtonRect();
-	default:
-		DebugUnhandledReturnMsg(Rect, std::to_string(static_cast<int>(buttonType)));
-	}
-}
-
-Int2 GameWorldUiView::getStatusPopUpTextCenterPoint(Game &game)
+Int2 GameWorldUiView::getStatusModalTextCenterPoint(Game &game)
 {
 	return GameWorldUiView::getInterfaceCenter(game);
-}
-
-int GameWorldUiView::getStatusPopUpTextureWidth(int textWidth)
-{
-	return textWidth + 12;
-}
-
-int GameWorldUiView::getStatusPopUpTextureHeight(int textHeight)
-{
-	return textHeight + 12;
 }
 
 Int2 GameWorldUiView::getGameWorldInterfacePosition()
@@ -1035,28 +869,6 @@ UiTextureID GameWorldUiView::allocWeaponAnimTexture(const std::string &weaponFil
 	return textureID;
 }
 
-UiTextureID GameWorldUiView::allocTooltipTexture(GameWorldUiButtonType buttonType,
-	const FontLibrary &fontLibrary, Renderer &renderer)
-{
-	const std::string text = GameWorldUiModel::getButtonTooltip(buttonType);
-	const Surface surface = TextureUtils::createTooltip(text, fontLibrary);
-
-	Span2D<const uint32_t> pixels = surface.getPixels();
-	const UiTextureID textureID = renderer.createUiTexture(pixels.getWidth(), pixels.getHeight());
-	if (textureID < 0)
-	{
-		DebugLogErrorFormat("Couldn't create tooltip texture for \"%s\".", text.c_str());
-		return -1;
-	}
-
-	if (!renderer.populateUiTextureNoPalette(textureID, pixels))
-	{
-		DebugLogErrorFormat("Couldn't populate tooltip texture for \"%s\".", text.c_str());
-	}
-
-	return textureID;
-}
-
 UiTextureID GameWorldUiView::allocArrowCursorTexture(int cursorIndex, TextureManager &textureManager, Renderer &renderer)
 {
 	const TextureAsset textureAsset = GameWorldUiView::getArrowCursorTextureAsset(cursorIndex);
@@ -1345,11 +1157,11 @@ DebugVoxelVisibilityQuadtreeState GameWorldUiView::allocDebugVoxelVisibilityQuad
 	return state;
 }
 
-void GameWorldUiController::onPopUpSelected(Game &game)
+void GameWorldUiController::onModalSelected(Game &game)
 {
 	UiManager &uiManager = game.uiManager;
 	uiManager.disableTopMostContext();
-	GameWorldUI::onPauseChanged(false); // Assumes there are no other popups underneath.
+	GameWorldUI::onPauseChanged(false); // Assumes there are no other modals underneath.
 }
 
 void GameWorldUiController::onEnemyAliveInspected(Game &game, EntityInstanceID entityInstID, const EntityDefinition &entityDef)
@@ -1384,10 +1196,10 @@ void GameWorldUiController::onContainerInventoryOpened(Game &game, EntityInstanc
 			entityChunkManager.queueEntityDestroy(entityInstID, true);
 		}
 
-		GameWorldUiController::onPopUpSelected(game);
+		GameWorldUiController::onModalSelected(game);
 	};
 
-	GameWorldUI::showLootPopUp(itemInventory, callback);
+	GameWorldLootModalUI::show(itemInventory, callback);
 }
 
 void GameWorldUiController::onEnemyCorpseInteracted(Game &game, EntityInstanceID entityInstID, const EntityDefinition &entityDef)
@@ -1439,7 +1251,7 @@ void GameWorldUiController::onEnemyCorpseInteractedFirstTime(Game &game, EntityI
 
 	auto callback = [&game, entityInstID, entityDef]()
 	{
-		GameWorldUiController::onPopUpSelected(game);
+		GameWorldUiController::onModalSelected(game);
 
 		EntityChunkManager &entityChunkManager = game.sceneManager.entityChunkManager;
 		const EntityInstance &entityInst = entityChunkManager.entities.get(entityInstID);
@@ -1452,7 +1264,7 @@ void GameWorldUiController::onEnemyCorpseInteractedFirstTime(Game &game, EntityI
 		}
 	};
 
-	GameWorldUI::showTextPopUp(text.c_str(), GameWorldUiView::StatusPopUpFontName, GameWorldUiView::StatusPopUpTextAlignment, callback);
+	GameWorldTextModalUI::show(text.c_str(), GameWorldUiView::StatusModalFontName, GameWorldUiView::StatusModalTextAlignment, callback);
 }
 
 void GameWorldUiController::onEnemyCorpseEmptyInventoryOpened(Game &game, EntityInstanceID entityInstID, const EntityDefinition &entityDef)
@@ -1469,19 +1281,19 @@ void GameWorldUiController::onEnemyCorpseEmptyInventoryOpened(Game &game, Entity
 	const BinaryAssetLibrary &binaryAssetLibrary = BinaryAssetLibrary::getInstance();
 	const ExeData &exeData = binaryAssetLibrary.getExeData();
 	const std::string text = GameWorldUiModel::getEnemyCorpseEmptyInventoryMessage(entityName, exeData);
-	GameWorldUI::showTextPopUp(text.c_str(), GameWorldUiView::StatusPopUpFontName, GameWorldUiView::StatusPopUpTextAlignment);
+	GameWorldTextModalUI::show(text.c_str(), GameWorldUiView::StatusModalFontName, GameWorldUiView::StatusModalTextAlignment);
 }
 
-void GameWorldUiController::onKeyPickedUp(Game &game, int keyID, const ExeData &exeData, const std::function<void()> &postStatusPopUpCallback)
+void GameWorldUiController::onKeyPickedUp(Game &game, int keyID, const ExeData &exeData, const std::function<void()> &postStatusModalCallback)
 {
 	const std::string text = GameWorldUiModel::getKeyPickUpMessage(keyID, exeData);
-	auto callback = [&game, postStatusPopUpCallback]()
+	auto callback = [&game, postStatusModalCallback]()
 	{
-		GameWorldUiController::onPopUpSelected(game);
-		postStatusPopUpCallback();
+		GameWorldUiController::onModalSelected(game);
+		postStatusModalCallback();
 	};
 
-	GameWorldUI::showTextPopUp(text.c_str(), GameWorldUiView::StatusPopUpFontName, GameWorldUiView::StatusPopUpTextAlignment, callback);
+	GameWorldTextModalUI::show(text.c_str(), GameWorldUiView::StatusModalFontName, GameWorldUiView::StatusModalTextAlignment, callback);
 }
 
 void GameWorldUiController::onDoorUnlockedWithKey(Game &game, int keyID, const std::string &soundFilename, const WorldDouble3 &soundPosition, const ExeData &exeData)
@@ -1489,19 +1301,19 @@ void GameWorldUiController::onDoorUnlockedWithKey(Game &game, int keyID, const s
 	const std::string text = GameWorldUiModel::getDoorUnlockWithKeyMessage(keyID, exeData);
 	auto callback = [&game, soundFilename, soundPosition]()
 	{
-		GameWorldUiController::onPopUpSelected(game);
+		GameWorldUiController::onModalSelected(game);
 
 		AudioManager &audioManager = game.audioManager;
 		audioManager.playSoundOneShot(soundFilename, soundPosition);
 	};
 
-	GameWorldUI::showTextPopUp(text.c_str(), GameWorldUiView::StatusPopUpFontName, GameWorldUiView::StatusPopUpTextAlignment, callback);
+	GameWorldTextModalUI::show(text.c_str(), GameWorldUiView::StatusModalFontName, GameWorldUiView::StatusModalTextAlignment, callback);
 }
 
 void GameWorldUiController::onCitizenInteracted(Game &game, EntityInstanceID entityInstID)
 {
 	game.dialogueManager.beginDialogue(entityInstID);
-	GameWorldUI::showConversationMessageBox(ConversationMessageBoxType::Citizen);
+	GameWorldConversationTopicsModalUI::show(ConversationMessageBoxType::Citizen);
 }
 
 void GameWorldUiController::onCitizenKilled(Game &game)
@@ -1535,12 +1347,12 @@ void GameWorldUiController::onStaticNpcInteracted(Game &game, EntityInstanceID e
 	if (staticNpcEntityDefType == StaticNpcEntityDefinitionType::General)
 	{
 		dialogueManager.beginDialogue(entityInstID);
-		GameWorldUI::showConversationMessageBox(ConversationMessageBoxType::Citizen);
+		GameWorldConversationTopicsModalUI::show(ConversationMessageBoxType::Citizen);
 	}
 	else if (staticNpcEntityDefType == StaticNpcEntityDefinitionType::Shopkeeper)
 	{
 		dialogueManager.beginDialogue(entityInstID);
-		GameWorldUI::showShopkeeperBackground(interiorDisplayName.c_str());
+		GameWorldShopkeeperBackgroundModalUI::show(interiorDisplayName.c_str());
 
 		const EntityChunkManager &entityChunkManager = game.sceneManager.entityChunkManager;
 		const EntityInstance &entityInst = entityChunkManager.entities.get(entityInstID);
@@ -1548,7 +1360,7 @@ void GameWorldUiController::onStaticNpcInteracted(Game &game, EntityInstanceID e
 		DebugAssert(entityDef.type == EntityDefinitionType::StaticNPC);
 		const StaticNpcShopkeeperEntityDefinition &staticNpcShopkeeperEntityDef = entityDef.staticNpc.shopkeeper;
 		const ConversationMessageBoxType messageBoxType = GetShopkeeperConversationMessageBoxType(staticNpcShopkeeperEntityDef.type);
-		GameWorldUI::showConversationMessageBox(messageBoxType);
+		GameWorldConversationTopicsModalUI::show(messageBoxType);
 	}
 	else if (staticNpcEntityDefType == StaticNpcEntityDefinitionType::TavernPatron)
 	{
@@ -1557,13 +1369,13 @@ void GameWorldUiController::onStaticNpcInteracted(Game &game, EntityInstanceID e
 		const std::string patronDialogueString = dialogueManager.getRandomTemplateDatEntryValue(1430);
 		const std::string text = dialogueManager.getSubstitutedText(patronDialogueString.c_str());
 
-		GameWorldPopUpClosedCallback callback = [&game, &dialogueManager]()
+		GameWorldModalClosedCallback callback = [&game, &dialogueManager]()
 		{
 			dialogueManager.endDialogue();
-			GameWorldUiController::onPopUpSelected(game);
+			GameWorldUiController::onModalSelected(game);
 		};
 
-		GameWorldUI::showTextPopUp(text.c_str(), GameWorldUiView::StatusPopUpFontName, TextAlignment::TopLeft, callback);
+		GameWorldTextModalUI::show(text.c_str(), GameWorldUiView::StatusModalFontName, TextAlignment::TopLeft, callback);
 	}
 	else if (staticNpcEntityDefType == StaticNpcEntityDefinitionType::Ruler)
 	{
@@ -1572,13 +1384,13 @@ void GameWorldUiController::onStaticNpcInteracted(Game &game, EntityInstanceID e
 		const std::string rulerDialogueString = dialogueManager.getRandomTemplateDatEntryValue(13);
 		const std::string text = dialogueManager.getSubstitutedText(rulerDialogueString.c_str());
 
-		GameWorldPopUpClosedCallback callback = [&game, &dialogueManager]()
+		GameWorldModalClosedCallback callback = [&game, &dialogueManager]()
 		{
 			dialogueManager.endDialogue();
-			GameWorldUiController::onPopUpSelected(game);
+			GameWorldUiController::onModalSelected(game);
 		};
 
-		GameWorldUI::showTextPopUp(text.c_str(), GameWorldUiView::StatusPopUpFontName, TextAlignment::TopLeft, callback);
+		GameWorldTextModalUI::show(text.c_str(), GameWorldUiView::StatusModalFontName, TextAlignment::TopLeft, callback);
 	}
 	else
 	{
@@ -1652,7 +1464,7 @@ void GameWorldUiController::onStaminaExhausted(Game &game, bool isSwimming, bool
 
 	auto callback = [&game, isSwimming, isInterior, isNight, &exeData]()
 	{
-		GameWorldUiController::onPopUpSelected(game);
+		GameWorldUiController::onModalSelected(game);
 
 		const bool isPlayerDying = isSwimming || (!isInterior && isNight);
 		if (isPlayerDying)
@@ -1673,5 +1485,5 @@ void GameWorldUiController::onStaminaExhausted(Game &game, bool isSwimming, bool
 		}
 	};
 
-	GameWorldUI::showTextPopUp(text.c_str(), GameWorldUiView::StatusPopUpFontName, GameWorldUiView::StatusPopUpTextAlignment, callback);
+	GameWorldTextModalUI::show(text.c_str(), GameWorldUiView::StatusModalFontName, GameWorldUiView::StatusModalTextAlignment, callback);
 }
