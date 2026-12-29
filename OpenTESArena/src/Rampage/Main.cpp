@@ -1695,6 +1695,48 @@ namespace
             throw std::runtime_error("Crosshair sampled the wrong side of an asymmetric sprite");
     }
 
+    void checkSkimmerShots(Edition edition)
+    {
+        auto level = loadLevel(edition, 4);
+        auto &actors = level.actors;
+        actors.instances.clear();
+        actors.spawn(ActorType::Skimmer, 57, 3, edition);
+        Actor &skimmer = actors.instances.front();
+        skimmer.active = true;
+        const auto sight = [&](double playerY) {
+            const double x = 54.25;
+            const double dx = skimmer.position.x / double(ActorSystem::Units) - x;
+            const double dy = skimmer.position.y / double(ActorSystem::Units) - playerY;
+            const double height = (skimmer.elevation + 20.5) / ActorSystem::Units;
+            return Camera{x, playerY, std::atan2(dy, dx), std::atan2(height - 0.5, std::hypot(dx, dy))};
+        };
+        // From the same player cell one ray clears the corner at (55, 5) and the other hits its west face.
+        const Camera clear = sight(5.25), blocked = sight(5.75);
+        if (actors.aim(level, clear, true).actor != 0 || actors.aim(level, blocked, true).actor >= 0 ||
+            actors.aim(level, clear, false).actor >= 0)
+            throw std::runtime_error("Incorrect Skimmer visibility at the floor-four wall corner");
+
+        const auto shoot = [&](const Camera &camera, uint32_t seed) {
+            level.impacts.clear();
+            actors.random.srand(seed);
+            actors.weapon.animation.setStateIndex(EquippedWeapon::Ready);
+            EncounterEvents events;
+            actors.fire(level, camera, true, events);
+        };
+        const auto &accuracy = actors.stats.accuracy[static_cast<int>(WeaponType::Beretta)];
+        shoot(blocked, 51);
+        if (accuracy.hits != 0 || skimmer.health != skimmer.maxHealth() || level.impacts.size() != 1 ||
+            level.impacts.front().position.x != 55 * ActorSystem::Units - 1)
+            throw std::runtime_error("The wall should take the shot in front of the Skimmer");
+        shoot(clear, 31); // The minimum Beretta roll matches the Skimmer's armor.
+        if (accuracy.hits != 1 || skimmer.health != skimmer.maxHealth() || !level.impacts.empty())
+            throw std::runtime_error("A glancing Skimmer hit showed damage");
+        shoot(clear, 51); // A 30-point roll deals 10 damage after armor.
+        if (accuracy.hits != 2 || skimmer.health != skimmer.maxHealth() - 10 || level.impacts.size() != 1 ||
+            level.impacts.front().position != skimmer.position)
+            throw std::runtime_error("An exposed Skimmer did not take damage at the impact");
+    }
+
     void checkScenery(Game &game, Display &display, const fs::path &directory)
     {
         auto &level = *game.level;
@@ -2946,6 +2988,7 @@ int main(int argc, char **argv)
         if (check)
         {
             checkAudio(data.edition == Edition::Demo ? 4 : 1, roms != nullptr);
+            checkSkimmerShots(data.edition);
             checkRenderers(*game, modern, saves);
             if (data.edition == Edition::Demo)
                 std::cout << "Demo menu, equipment, V-Tec pickup and exit verified\n";

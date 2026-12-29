@@ -203,7 +203,7 @@ namespace Rampage
         void moveGroundEnemy(Level &level, Actor &actor, Int2 player, int range, EncounterEvents &events);
         std::optional<Int2> chooseWaypoint(const Level &level, const Actor &actor, Int2 player, bool evade);
         void hitPlayer(int power, EncounterEvents &events);
-        void hitEnemy(Level &level, Actor &target, EncounterEvents &events);
+        void hitEnemy(Level &level, Actor &target, bool freeLook, EncounterEvents &events);
         void shoot(const Actor &actor, EncounterEvents &events);
         int difficultyAmount(int amount) const;
         void destroy(Actor &actor, bool contact, EncounterEvents &events);

@@ -997,11 +997,13 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
             if (v < 0 || v >= sprite.height || !sprite.pixels[v * sprite.width + u]) continue;
         }
         if (height < 0.0 || height > level.ceilingUnits / 100.0) continue;
-        const double mapDepth = depth / Units;
-        // Classic picks a projected column, so check the path to the height of this sprite.
-        const double sightSlope = freeLook ? slope : (height - eye / Units) / mapDepth;
-        const auto obstruction = mapHitDepth(level, camera, forward, mapDepth, sightSlope, freeLook);
-        if (obstruction && *obstruction < mapDepth) continue;
+        if (!freeLook)
+        {
+            // Classic picks a projected column, so each sprite has its own sightline.
+            const double mapDepth = depth / Units;
+            const auto obstruction = mapHitDepth(level, camera, forward, mapDepth, (height - eye / Units) / mapDepth, false);
+            if (obstruction && *obstruction < mapDepth) continue;
+        }
         target.scenery = i;
         sceneryDepth = depth;
         sceneryColumn = u;
@@ -1028,10 +1030,13 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         {
             continue;
         }
-        // 29ef requires the enemy sight flag as well as a visible sprite in the centre column.
-        const Double2 start(camera.x, camera.y);
-        if (!clearSight(level, cellOf(player), cellOf(actor.position)) ||
-            level.crossesDiagonal(start, start + forward * (depth / Units))) continue;
+        if (!freeLook)
+        {
+            // 29ef requires the enemy sight flag as well as a visible sprite in the centre column.
+            const Double2 start(camera.x, camera.y);
+            if (!clearSight(level, cellOf(player), cellOf(actor.position)) ||
+                level.crossesDiagonal(start, start + forward * (depth / Units))) continue;
+        }
         const int u = facing.mirrored ? sprite.width - column - 1 : column;
         // Classic targeting checks the center column. Free look also tests the aimed elevation.
         const int v = MathUtils::floorToInt(sprite.height + (facing.elevation - (eye + depth * slope)) / facing.scale);
@@ -1064,6 +1069,13 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         }
     }
     if (target.actor >= 0) target.scenery = -1;
+    if (freeLook && (target.actor >= 0 || target.scenery >= 0))
+    {
+        // All Modern targets lie on one crosshair ray. Only the nearest opaque sprite needs a map trace.
+        const double depth = (target.actor >= 0 ? nearest : sceneryDepth) / Units;
+        const auto obstruction = mapHitDepth(level, camera, forward, depth, slope, true);
+        if (obstruction && *obstruction < depth) return {};
+    }
     return target;
 }
 
@@ -1095,7 +1107,7 @@ bool Rampage::ActorSystem::fireRound(Level &level, const Camera &camera, bool fr
     if (target.actor >= 0)
     {
         ++accuracy.hits;
-        hitEnemy(level, instances[target.actor], events);
+        hitEnemy(level, instances[target.actor], freeLook, events);
     }
     else
     {
@@ -1122,7 +1134,7 @@ bool Rampage::ActorSystem::fireRound(Level &level, const Camera &camera, bool fr
     return true;
 }
 
-void Rampage::ActorSystem::hitEnemy(Level &level, Actor &target, EncounterEvents &events)
+void Rampage::ActorSystem::hitEnemy(Level &level, Actor &target, bool freeLook, EncounterEvents &events)
 {
     // Retail damage routine 2aa3. Zero HP is still alive.
     int low = weapon.info().minDamage, high = weapon.info().maxDamage;
@@ -1133,6 +1145,7 @@ void Rampage::ActorSystem::hitEnemy(Level &level, Actor &target, EncounterEvents
         high = maxima[stats.grenade];
     }
     const int damage = weapon.type == WeaponType::Vtec ? stats.watts : low + random.next(high - low + 1);
+    const int healthDamage = std::max(0, damage - target.info().resistance);
     const bool shield = target.type == ActorType::MetaNode;
     const bool vulnerable = !shield || (weapon.type == WeaponType::Vtec && stats.vtecParts.all());
     const bool penetrated = vulnerable && damage >= target.info().resistance;
@@ -1145,10 +1158,14 @@ void Rampage::ActorSystem::hitEnemy(Level &level, Actor &target, EncounterEvents
         const bool grenade = weapon.type == WeaponType::M30;
         const int first = level.itemFlats[grenade ? 49 : 40];
         const double elevation = target.elevation == 0 ? 0.40 : target.elevation / double(Units);
-        if (first >= 0) level.addImpact(first + (grenade ? stats.grenade : 0), target.position,
-                                         grenade ? 0.20 : elevation, random.next(2) != 0);
+        if (first >= 0)
+        {
+            const bool mirrored = random.next(2) != 0; // Preserve the retail roll even on a glancing hit.
+            if (!freeLook || healthDamage > 0)
+                level.addImpact(first + (grenade ? stats.grenade : 0), target.position, grenade ? 0.20 : elevation, mirrored);
+        }
     }
-    target.health -= std::max(0, damage - target.info().resistance);
+    target.health -= healthDamage;
     target.waypoint.reset();
     if (damage >= target.info().resistance && target.pose == Actor::Attack) target.cooldown = 0;
     if (target.health < 0 && !target.dropped)
