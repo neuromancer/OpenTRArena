@@ -2268,11 +2268,34 @@ namespace
                 throw std::runtime_error("Knocked-down CSM-101 counted as a kill");
             const auto file = saves / "fallen-checkpoint";
             saveGame(saves, file, "Exposed Infiltrator", game);
-            const auto restored = loadGame(file);
+            auto restored = loadGame(file);
             fs::remove(file);
-            const auto &fallen = restored.level->actors.instances[it - actors.instances.begin()];
+            auto &savedLevel = *restored.level;
+            auto &savedActors = savedLevel.actors;
+            const int index = static_cast<int>(it - actors.instances.begin());
+            auto &fallen = savedActors.instances[index];
             if (!fallen.exposed || fallen.pose != Actor::Down || fallen.health != enemy.health || fallen.regenTicks != enemy.regenTicks)
                 throw std::runtime_error("Save lost the Infiltrator's recovery state");
+
+            fallen.position = start; // Use the clear corridor for a finishing shot in the restored game.
+            const auto aimAtHeight = [&](double distance, double height) {
+                return Camera{start.x / double(ActorSystem::Units) - distance, start.y / double(ActorSystem::Units), 0.0,
+                              std::atan2(height / ActorSystem::Units - 0.5, distance)};
+            };
+            // 23.5 retail units is inside the prone torso. A level shot passes above it.
+            for (double distance : {0.25, 2.0})
+            {
+                if (savedActors.aim(savedLevel, aimAtHeight(distance, 23.5), true).actor != index ||
+                    savedActors.aim(savedLevel, aimAtHeight(distance, 64.0), true).actor == index ||
+                    savedActors.aim(savedLevel, aimAtHeight(distance, -2.0), true).actor == index)
+                    throw std::runtime_error("Modern aim does not match the fallen Infiltrator at floor level");
+            }
+            savedActors.weapon.animation.setStateIndex(EquippedWeapon::Ready);
+            savedActors.stats.ammo[PlayerStats::Charge] = savedActors.stats.watts;
+            EncounterEvents events;
+            savedActors.fire(savedLevel, aimAtHeight(0.25, 23.5), true, events);
+            if (!savedActors.defeated.test(index)) throw std::runtime_error("Modern finishing shot missed the fallen Infiltrator");
+
             for (int i = 0; i < 250 && enemy.health < 0; ++i) game.updateLevel(ActorSystem::Tick);
             if (enemy.health < 0) throw std::runtime_error("CSM-101 did not regenerate");
         }

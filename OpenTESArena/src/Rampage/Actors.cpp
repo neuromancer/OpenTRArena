@@ -437,11 +437,16 @@ Rampage::ActorView Rampage::ActorSystem::view(const Actor &actor, Int2 player) c
     const bool human = actor.type == ActorType::Terminator || actor.type == ActorType::Infiltrator;
     const double scale = actor.animation.currentStateIndex == Debris ? 1.0 :
                          actor.type == ActorType::MetaNode ? 1.5 : human ? 0.75 : 1.0;
-    int elevation = actor.elevation;
+    double elevation = actor.elevation;
     if (actor.animation.currentStateIndex == Live && state == art.actionState)
     {
         if (actor.type == ActorType::Terminator) elevation -= 14;
-        else if (actor.exposed) elevation -= 22;
+        else if (actor.exposed)
+        {
+            // Lower the fall and recovery sprites only through their transparent padding at the floor.
+            elevation -= frame < static_cast<int>(def.exposedFallPadding.size()) ?
+                         std::min(22.0, def.exposedFallPadding[frame] * scale) : 22.0;
+        }
         else if (actor.type == ActorType::MetaGuard) elevation -= 9;
     }
     return {art.firstSprite + index, mirrored, scale, elevation};
