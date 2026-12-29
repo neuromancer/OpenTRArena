@@ -23,6 +23,7 @@
 #include "GameData.h"
 #include "GameplayHud.h"
 #include "LevelRenderer.h"
+#include "MacWindow.h"
 #include "MenuArt.h"
 #include "Music.h"
 #include "SaveMenu.h"
@@ -844,7 +845,7 @@ namespace
                 throw std::runtime_error(std::string("Could not open the game window: ") + SDL_GetError());
             }
             window.setTitle("The Terminator: Rampage");
-            updateMouseLookScale();
+            updateDisplaySettings();
             pitchLimitRadians = MathUtils::degToRad(options.getInput_CameraPitchLimit());
             if (!modernInterface) window.fixedSceneResolution = Int2(ScreenWidth, ScreenHeight);
             const auto resolution = [this]() { return modernInterface ? options.getGraphics_ResolutionScale() : 1.0; };
@@ -949,8 +950,11 @@ namespace
             renderer.submitFrame(RenderDrawCommandList(), makeUi({&element, 1}), RenderCamera(), settings);
         }
 
-        void updateMouseLookScale()
+        void updateDisplaySettings()
         {
+#if defined(__MACOSX__) && defined(HAVE_VULKAN)
+            window.preferImmediatePresent = preferImmediateWindowPresentation(window.window);
+#endif
             // Use the borderless fullscreen dimensions so resizing a window doesn't change the turn per count.
             SDL_Rect bounds{};
             const int monitor = SDL_GetWindowDisplayIndex(window.window);
@@ -1003,7 +1007,8 @@ namespace
         void present(Game &game, std::chrono::steady_clock::time_point now)
         {
             const bool showNotice = screenshotLabel && now < screenshotNoticeUntil;
-            window.setTitle((showNotice ? screenshotTitle : game.title()).c_str());
+            const std::string title = showNotice ? screenshotTitle : game.title();
+            if (title != SDL_GetWindowTitle(window.window)) window.setTitle(title.c_str());
             if (!(SDL_GetWindowFlags(window.window) & SDL_WINDOW_MINIMIZED))
                 draw(game, showNotice ? &*screenshotLabel : nullptr);
         }
@@ -1266,10 +1271,10 @@ namespace
                     }
                     else if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && e.window.data1 > 0 && e.window.data2 > 0)
                     {
+                        display.updateDisplaySettings();
                         display.renderer.resize(e.window.data1, e.window.data2);
-                        display.updateMouseLookScale();
                     }
-                    else if (e.window.event == SDL_WINDOWEVENT_MOVED) display.updateMouseLookScale();
+                    else if (e.window.event == SDL_WINDOWEVENT_MOVED) display.updateDisplaySettings();
                 }
                 else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP)
                 {

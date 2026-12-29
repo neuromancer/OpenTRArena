@@ -36,6 +36,7 @@ struct Window
 	int letterboxMode; // Determines aspect ratio of the original UI (16:10, 4:3, etc.).
 	bool fullGameWindow; // Determines height of 3D frame buffer.
 	std::optional<Int2> fixedSceneResolution; // Base resolution for a scene presented inside the UI letterbox.
+	bool preferImmediatePresent = false; // Use immediate Vulkan presentation when the surface supports it.
 
 	Window();
 	~Window();

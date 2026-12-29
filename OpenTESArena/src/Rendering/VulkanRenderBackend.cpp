@@ -1104,7 +1104,7 @@ namespace
 	}
 
 	// If better present modes are unavailable then FIFO is always a valid fallback on all platforms.
-	vk::PresentModeKHR GetBestSwapchainPresentMode(vk::PhysicalDevice physicalDevice, vk::SurfaceKHR surface)
+	vk::PresentModeKHR GetBestSwapchainPresentMode(vk::PhysicalDevice physicalDevice, vk::SurfaceKHR surface, bool preferImmediate)
 	{
 		vk::PresentModeKHR presentMode = vk::PresentModeKHR::eFifo;
 
@@ -1117,10 +1117,14 @@ namespace
 
 		for (const vk::PresentModeKHR currentPresentMode : presentModesResult.value)
 		{
+			if (preferImmediate && (currentPresentMode == vk::PresentModeKHR::eImmediate))
+			{
+				return currentPresentMode;
+			}
+
 			if (currentPresentMode == vk::PresentModeKHR::eFifoRelaxed)
 			{
 				presentMode = currentPresentMode;
-				break;
 			}
 		}
 
@@ -2923,7 +2927,7 @@ bool VulkanRenderBackend::initRendering(const RenderInitSettings &initSettings)
 		return false;
 	}
 
-	const vk::PresentModeKHR presentMode = GetBestSwapchainPresentMode(this->physicalDevice, this->surface);
+	const vk::PresentModeKHR presentMode = GetBestSwapchainPresentMode(this->physicalDevice, this->surface, window->preferImmediatePresent);
 
 	vk::SurfaceCapabilitiesKHR surfaceCapabilities;
 	if (!TryGetSurfaceCapabilities(this->physicalDevice, this->surface, &surfaceCapabilities))
@@ -4295,7 +4299,7 @@ void VulkanRenderBackend::resize(int windowWidth, int windowHeight)
 
 	if (IsSwapchainRecreationSupported(this->physicalDeviceProperties))
 	{
-		const vk::PresentModeKHR presentMode = GetBestSwapchainPresentMode(this->physicalDevice, this->surface);
+		const vk::PresentModeKHR presentMode = GetBestSwapchainPresentMode(this->physicalDevice, this->surface, this->window->preferImmediatePresent);
 
 		if (!TryCreateSwapchain(this->device, this->surface, surfaceFormat, presentMode, surfaceCapabilities, this->swapchainExtent,
 			this->graphicsQueueFamilyIndex, this->presentQueueFamilyIndex, &this->swapchain))
