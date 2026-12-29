@@ -455,8 +455,9 @@ namespace
         }
     }
 
-    bool movementMaskBlocks(const Rampage::Level &level, uint16_t word, int col, int row)
+    bool movementMaskBlocks(const Rampage::Level &level, int cell, int col, int row)
     {
+        const uint16_t word = level.walls[cell];
         if ((word >> 12) == 0xD)
         {
             const int center = (word & 0x100) ? 15 - row : row;
@@ -467,7 +468,7 @@ namespace
         if ((word & 0xF200) != 0x8000) return false;
         const size_t flat = word & 0xFF;
         return flat < level.flats.size() && level.flats[flat].solid() &&
-               std::abs(2 * col - 15) + std::abs(2 * row - 15) <= 8;
+               std::abs(2 * col - 15) + std::abs(2 * row - 15) <= 8 && !level.enemySpawnAt(cell);
     }
 } // namespace
 
@@ -582,7 +583,7 @@ bool Rampage::Level::blocksMovementMask(Int2 position, bool enemy) const
         {
             const int col = sampleX - dx * stride;
             const int x = cellX + dx, y = cellY + dy;
-            if (col >= 0 && col < 16 && contains(x, y) && movementMaskBlocks(*this, walls[y * width + x], col, row))
+            if (col >= 0 && col < 16 && contains(x, y) && movementMaskBlocks(*this, y * width + x, col, row))
                 return true;
         }
     }
@@ -675,7 +676,8 @@ bool Rampage::Level::blocksSight(int x, int y) const
     int flat = (floors[cell] & 0xFF) - 1;
     if (flat < 0)
     {
-        if (word == 0) return false;
+        // The spawn marker has already become a moving actor. It has no scenery at this cell.
+        if (word == 0 || enemySpawnAt(cell)) return false;
         if (type == 0xD) return true;
         if (type == 9) return (word & 0x100) == 0;
         if (type == 8) flat = word & 0xFF;
@@ -727,7 +729,7 @@ bool Rampage::Level::blocksActor(int x, int y, double elevation, bool includeMas
     case ArenaVoxelType::None: break;
     default: return true;
     }
-    return includeMasks && movementMaskBlocks(*this, word, 8, 8);
+    return includeMasks && movementMaskBlocks(*this, cell, 8, 8);
 }
 
 int Rampage::Level::scenerySprite(int index) const

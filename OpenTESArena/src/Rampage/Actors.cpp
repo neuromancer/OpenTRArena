@@ -16,6 +16,7 @@ namespace
     constexpr int Live = 0, Explosion = 1, Debris = 2;
     constexpr int Units = ActorSystem::Units;
     constexpr int SightCells = 10; // DS:0332, default retail detail setting.
+    constexpr int ActiveRange = 15 * Units;
     constexpr int FirstShotStep = 64, ShotStep = 254; // Speeds used by retail 4422.
 
     Int2 cellOf(Int2 p)
@@ -29,6 +30,66 @@ namespace
     Int2 playerPosition(const Camera &camera)
     {
         return {static_cast<int>(camera.x * Units), static_cast<int>(camera.y * Units)};
+    }
+
+    bool touchesCell(Int2 p, int radius, Int2 cell)
+    {
+        if (radius == 0) return cellOf(p) == cell;
+        const int x = cell.x * Units, y = cell.y * Units;
+        const int dx = p.x - std::clamp(p.x, x, x + Units), dy = p.y - std::clamp(p.y, y, y + Units);
+        return dx * dx + dy * dy < radius * radius;
+    }
+
+    struct EnemyPlacement
+    {
+        std::optional<Int2> blocker;
+        int floorHeight = 0;
+    };
+
+    std::optional<std::array<Double2, 2>> blockingEdge(const Level &level, Int2 cell)
+    {
+        const auto type = level.wallType(cell.x, cell.y);
+        if (type == ArenaVoxelType::Diagonal) return level.diagonalEndpoints(cell.x, cell.y);
+        const uint16_t word = level.walls[cell.y * level.width + cell.x];
+        if (type == ArenaVoxelType::Edge && (word & 0x100)) return level.edgeEndpoints(cell.x, cell.y, (word >> 6) & 3);
+        return std::nullopt;
+    }
+
+    EnemyPlacement checkEnemyPlacement(const Level &level, const Actor &actor, Int2 p)
+    {
+        const int radius = actor.wallRadius();
+        const Int2 center = cellOf(p);
+        if (radius == 0)
+        {
+            if (level.blocksActor(center.x, center.y, 0.0, false) || level.blocksMovementMask(p, true)) return {center};
+            return {};
+        }
+        const double feet = actor.elevation / double(Units);
+        double support = 0.0, ceiling = level.ceilingUnits / 100.0;
+        const Int2 near = cellOf(p - Int2(radius, radius)), far = cellOf(p + Int2(radius, radius));
+        for (int y = near.y; y <= far.y; ++y)
+            for (int x = near.x; x <= far.x; ++x)
+            {
+                if (!touchesCell(p, radius, {x, y})) continue;
+                if (!level.contains(x, y)) return {Int2(x, y)};
+                if (const auto barrier = blockingEdge(level, {x, y}))
+                {
+                    const auto &[a, b] = *barrier;
+                    const Double2 point(p.x, p.y), start = a * Units, edge = (b - a) * Units;
+                    const double t = std::clamp((point - start).dot(edge) / edge.lengthSquared(), 0.0, 1.0);
+                    if ((point - (start + edge * t)).lengthSquared() < radius * radius) return {Int2(x, y)};
+                    continue;
+                }
+                if (level.blocksActor(x, y, feet, false)) return {Int2(x, y)};
+                if (level.wallType(x, y) == ArenaVoxelType::Raised)
+                {
+                    const auto box = level.platform(x, y);
+                    if (box.bottom <= feet + 0.60) support = std::max(support, box.top);
+                    else ceiling = std::min(ceiling, box.bottom);
+                }
+            }
+        if ((support > 0.0 && support + 0.60 >= ceiling) || level.blocksMovementMask(p, true)) return {center};
+        return {std::nullopt, MathUtils::ceilToInt(support * Units)};
     }
 
     // Retail 3da2 uses 512 headings, with zero toward +Y.
@@ -116,8 +177,9 @@ namespace
 
     // Return the horizontal distance to the first surface along the sightline.
     std::optional<double> mapHitDepth(const Level &level, const Camera &camera, Double2 forward,
-                                      double depth, double slope, bool freeLook)
+                                      double depth, double slope, bool freeLook, bool *blocksWholeColumn = nullptr)
     {
+        if (blocksWholeColumn) *blocksWholeColumn = false;
         const Double2 start(camera.x, camera.y);
         const double ceiling = level.ceilingUnits / 100.0;
         const double eye = camera.elevation + 0.5;
@@ -142,6 +204,8 @@ namespace
                 const int row = std::clamp(static_cast<int>((top - height) * TileSize / ceiling), 0, TileSize - 1);
                 if (level.tiles[cutoutTile][row * TileSize + col] == 0) return;
             }
+            else if (blocksWholeColumn && t < depth && bottom <= 0.0 && top >= ceiling)
+                *blocksWholeColumn = true;
             record(t);
         };
         const Double2 end = start + forward * nearest.value_or(depth);
@@ -204,6 +268,67 @@ namespace
                 for (int i = 0; i < 4; ++i) face(level.edgeEndpoints(x, y, i), bottom, top);
             }
         return nearest;
+    }
+
+    struct SceneryHit
+    {
+        int placement, column;
+        double depth; // Retail units along the viewing direction.
+    };
+
+    SceneryHit firstScenery(const Level &level, const Camera &camera, Double2 eyeXZ, Double2 forward,
+                            double slope, bool freeLook, double maxDepth)
+    {
+        const Double2 right = forward.rightPerp();
+        const double eye = (camera.elevation + 0.5) * Units;
+        SceneryHit hit{-1, 0, maxDepth};
+        for (int i = 0; i < static_cast<int>(level.placements.size()); ++i)
+        {
+            const auto &p = level.placements[i];
+            const auto &flat = level.flats[p.flat];
+            if ((!flat.solid() && flat.threshold == 0) || (!p.floorLayer && level.walls[p.y * level.width + p.x] == 0)) continue;
+            const Int2 center = cellCenter({p.x, p.y});
+            const Double2 diff = Double2(center.x, center.y) - eyeXZ;
+            const double depth = diff.dot(forward);
+            if (depth <= 0 || depth >= hit.depth) continue;
+            const Sprite &sprite = level.sprites[level.scenerySprite(p.flat)];
+            const double scale = flat.scale();
+            const int u = MathUtils::floorToInt(sprite.width * 0.5 - diff.dot(right) / scale);
+            if (u < 0 || u >= sprite.width) continue;
+            const double bottom = std::max(0.0, p.elevation);
+            const double top = std::min(p.elevation + sprite.height * scale / Units, level.ceilingUnits / 100.0);
+            if (top <= bottom) continue;
+            double height = (bottom + top) * 0.5;
+            if (freeLook)
+            {
+                height = (eye + depth * slope) / Units;
+                const int v = MathUtils::floorToInt(sprite.height - (height - p.elevation) * Units / scale);
+                if (v < 0 || v >= sprite.height || !sprite.pixels[v * sprite.width + u]) continue;
+            }
+            if (height < 0.0 || height > level.ceilingUnits / 100.0) continue;
+            if (!freeLook)
+            {
+                // Classic picks a projected column, so each sprite has its own sightline.
+                const double mapDepth = depth / Units;
+                const auto obstruction = mapHitDepth(level, camera, forward, mapDepth, (height - eye / Units) / mapDepth, false);
+                if (obstruction && *obstruction < mapDepth) continue;
+            }
+            hit = {i, u, depth};
+        }
+        return hit;
+    }
+
+    bool infiltratorSeesPlayer(const Level &level, const Camera &camera, const Actor &actor)
+    {
+        const Double2 eyeXZ = Double2(camera.x, camera.y) * Units;
+        const Double2 diff = Double2(actor.position.x, actor.position.y) - eyeXZ;
+        const double distance = diff.length();
+        if (distance == 0.0) return true;
+        const Double2 direction = diff / distance;
+        const double depth = distance / Units;
+        const double slope = (actor.elevation / double(Units) - camera.elevation) / depth;
+        const auto wall = mapHitDepth(level, camera, direction, depth, slope, true);
+        return (!wall || *wall >= depth) && firstScenery(level, camera, eyeXZ, direction, slope, true, distance).placement < 0;
     }
 
     std::optional<Int2> classicShotImpact(const Level &level, const Camera &camera)
@@ -296,21 +421,32 @@ namespace
             if (remaining.x * remaining.x + remaining.y * remaining.y <= stride.x * stride.x + stride.y * stride.y)
                 next = *actor.waypoint;
         }
-        const Int2 nextCell = cellOf(next);
-        if (actor.type >= ActorType::Terminator)
-        {
-            if (const auto slot = level.openDoorAt(nextCell.x, nextCell.y)) events.sounds.push_back(*slot);
-        }
+        const int radius = actor.wallRadius();
         for (const Int2 p : {next, Int2(next.x, from.y), Int2(from.x, next.y)})
         {
-            const Int2 cell = cellOf(p);
-            if (!level.blocksActor(cell.x, cell.y, 0.0, false) && !level.blocksMovementMask(p, true))
+            if (p == from) continue;
+            auto placement = checkEnemyPlacement(level, actor, p);
+            if (placement.blocker && actor.type >= ActorType::Terminator)
+            {
+                if (const auto slot = level.openDoorAt(placement.blocker->x, placement.blocker->y))
+                {
+                    events.sounds.push_back(*slot);
+                    placement = checkEnemyPlacement(level, actor, p);
+                }
+            }
+            if (!placement.blocker)
             {
                 actor.position = p;
+                if (radius > 0) actor.elevation = placement.floorHeight;
                 break;
             }
         }
-        if ((actor.position == from && actor.waypoint == next) ||
+        if (radius > 0)
+        {
+            // Keep a successful slide along the wall. Pick a new route if neither axis is free.
+            if (actor.position == from) actor.waypoint.reset();
+        }
+        else if ((actor.position == from && actor.waypoint == next) ||
             (actor.type != ActorType::Seeker && (std::abs(actor.position.x - from.x) < std::abs(next.x - from.x) / 2 ||
                                                  std::abs(actor.position.y - from.y) < std::abs(next.y - from.y) / 2)))
         {
@@ -404,6 +540,57 @@ int Rampage::Actor::lightRadius() const
     return animation.currentStateIndex == Live && pose == Attack && frame == 8 ? 500 : 0;
 }
 
+void Rampage::ActorSystem::restoreWallClearance(const Level &level)
+{
+    for (Actor &actor : instances)
+    {
+        const int radius = actor.wallRadius();
+        if (radius == 0 || actor.animation.currentStateIndex != Live) continue;
+        const auto placement = checkEnemyPlacement(level, actor, actor.position);
+        if (!placement.blocker)
+        {
+            actor.elevation = placement.floorHeight;
+            continue;
+        }
+
+        // Older saves could leave the center against or inside a wall. Only search the cell and its face neighbors.
+        const Int2 cell = cellOf(actor.position);
+        const Double2 start = Double2(actor.position.x, actor.position.y) / Units;
+        const auto crossesBarrier = [&](Int2 at, Double2 end) {
+            const auto barrier = blockingEdge(level, at);
+            if (!barrier) return false;
+            const auto &[a, b] = *barrier;
+            return (b - a).cross(start - a) * (b - a).cross(end - a) < 0.0 && MathUtils::lineSegmentIntersection(start, end, a, b);
+        };
+        std::optional<Int2> best;
+        int floor = 0;
+        int bestDistance = Units * Units + 1;
+        constexpr int spacing = Units / 16; // Same grid as the movement masks.
+        for (int y = actor.position.y - Units; y <= actor.position.y + Units; y += spacing)
+            for (int x = actor.position.x - Units; x <= actor.position.x + Units; x += spacing)
+            {
+                const Int2 p(x, y), delta = p - actor.position;
+                const int distance = delta.x * delta.x + delta.y * delta.y;
+                if (distance >= bestDistance) continue;
+                const Int2 dest = cellOf(p);
+                if (std::abs(dest.x - cell.x) + std::abs(dest.y - cell.y) > 1) continue;
+                const auto candidate = checkEnemyPlacement(level, actor, p);
+                if (candidate.blocker) continue;
+                const Double2 end = Double2(x, y) / Units;
+                if (crossesBarrier(cell, end) || (cell != dest && crossesBarrier(dest, end))) continue;
+                best = p;
+                bestDistance = distance;
+                floor = candidate.floorHeight;
+            }
+        if (best)
+        {
+            actor.position = *best;
+            actor.elevation = floor;
+            actor.waypoint.reset();
+        }
+    }
+}
+
 Rampage::ActorView Rampage::ActorSystem::view(const Actor &actor, Int2 player) const
 {
     const auto &def = definitions[static_cast<int>(actor.type)];
@@ -476,7 +663,8 @@ std::optional<Int2> Rampage::ActorSystem::chooseWaypoint(const Level &level, con
     {
         const Int2 center = cellCenter(cell);
         const int d = ArenaMathUtils::getApproximateEuclideanDistance(here, cell);
-        if (center == actor.position || !clearSight(level, here, cell))
+        if (center == actor.position || !clearSight(level, here, cell) ||
+            (actor.wallRadius() > 0 && checkEnemyPlacement(level, actor, center).blocker))
         {
             continue;
         }
@@ -601,7 +789,9 @@ std::optional<Rampage::PickupNotice> Rampage::ActorSystem::takeItem(Pickup item,
 bool Rampage::ActorSystem::occupiesCell(Int2 cell) const
 {
     return std::any_of(instances.begin(), instances.end(), [&](const Actor &actor) {
-        return actor.active && actor.animation.currentStateIndex == Live && cellOf(actor.position) == cell;
+        // A distant Infiltrator resumes at the same position. Keep the door clear of its body while it sleeps.
+        return (actor.active || actor.type == ActorType::Infiltrator) && actor.animation.currentStateIndex == Live &&
+               touchesCell(actor.position, actor.wallRadius(), cell);
     });
 }
 
@@ -893,7 +1083,7 @@ void Rampage::ActorSystem::step(Level &level, const Camera &camera, EncounterEve
         }
         if (actor.animation.currentStateIndex == Debris)
         {
-            actor.active = range <= 15 * Units;
+            actor.active = range <= ActiveRange;
             actor.elevation = -18;
             continue;
         }
@@ -911,7 +1101,10 @@ void Rampage::ActorSystem::step(Level &level, const Camera &camera, EncounterEve
                 }
             }
         }
-        actor.seesPlayer = range <= SightCells * Units && clearSight(level, cell, cellOf(actor.position));
+        if (actor.type == ActorType::Infiltrator)
+            actor.seesPlayer = range <= ActiveRange && infiltratorSeesPlayer(level, camera, actor);
+        else
+            actor.seesPlayer = range <= SightCells * Units && clearSight(level, cell, cellOf(actor.position));
         if (actor.seesPlayer)
         {
             contact = true;
@@ -921,7 +1114,7 @@ void Rampage::ActorSystem::step(Level &level, const Camera &camera, EncounterEve
                 actor.announced = true;
             }
         }
-        if (range > 15 * Units)
+        if (range > ActiveRange)
         {
             actor.active = false;
             actor.announced = false;
@@ -972,55 +1165,29 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
     const double eye = (camera.elevation + 0.5) * Units;
     const double slope = freeLook ? std::tan(camera.pitch) : 0.0;
     Target target;
-    double sceneryDepth = SightCells * Units;
-    int sceneryColumn = 0;
-    for (int i = 0; i < static_cast<int>(level.placements.size()); ++i)
+    // Include cover out to any visible Infiltrator beyond the original weapon range.
+    double maxDepth = SightCells * Units;
+    for (const Actor &actor : instances)
     {
-        const auto &p = level.placements[i];
-        const auto &flat = level.flats[p.flat];
-        if ((!flat.solid() && flat.threshold == 0) || (!p.floorLayer && level.walls[p.y * level.width + p.x] == 0)) continue;
-        const Int2 center = cellCenter({p.x, p.y});
-        const Double2 diff = Double2(center.x, center.y) - eyeXZ;
-        const double depth = diff.dot(forward);
-        if (depth <= 0 || depth >= sceneryDepth) continue;
-        const Sprite &sprite = level.sprites[level.scenerySprite(p.flat)];
-        const double scale = flat.scale();
-        const int u = MathUtils::floorToInt(sprite.width * 0.5 - diff.dot(right) / scale);
-        if (u < 0 || u >= sprite.width) continue;
-        const double bottom = std::max(0.0, p.elevation);
-        const double top = std::min(p.elevation + sprite.height * scale / Units, level.ceilingUnits / 100.0);
-        if (top <= bottom) continue;
-        double height = (bottom + top) * 0.5;
-        if (freeLook)
-        {
-            height = (eye + depth * slope) / Units;
-            const int v = MathUtils::floorToInt(sprite.height - (height - p.elevation) * Units / scale);
-            if (v < 0 || v >= sprite.height || !sprite.pixels[v * sprite.width + u]) continue;
-        }
-        if (height < 0.0 || height > level.ceilingUnits / 100.0) continue;
-        if (!freeLook)
-        {
-            // Classic picks a projected column, so each sprite has its own sightline.
-            const double mapDepth = depth / Units;
-            const auto obstruction = mapHitDepth(level, camera, forward, mapDepth, (height - eye / Units) / mapDepth, false);
-            if (obstruction && *obstruction < mapDepth) continue;
-        }
-        target.scenery = i;
-        sceneryDepth = depth;
-        sceneryColumn = u;
+        if (actor.type != ActorType::Infiltrator || !actor.active || actor.animation.currentStateIndex != Live) continue;
+        const Double2 diff = Double2(actor.position.x, actor.position.y) - eyeXZ;
+        maxDepth = std::max(maxDepth, diff.dot(forward) + 1.0);
     }
-    double nearest = SightCells * Units;
+    const auto coverHit = firstScenery(level, camera, eyeXZ, forward, slope, freeLook, maxDepth);
+    target.scenery = coverHit.placement;
+    double nearest = maxDepth;
     for (int i = 0; i < static_cast<int>(instances.size()); ++i)
     {
         const Actor &actor = instances[i];
+        const bool infiltrator = actor.type == ActorType::Infiltrator;
         if (!actor.active || actor.animation.currentStateIndex != Live ||
-            ArenaMathUtils::getApproximateEuclideanDistance(actor.position, player) > SightCells * Units)
+            ArenaMathUtils::getApproximateEuclideanDistance(actor.position, player) > (infiltrator ? ActiveRange : SightCells * Units))
         {
             continue;
         }
         const Double2 diff = Double2(actor.position.x, actor.position.y) - eyeXZ;
         const double depth = diff.dot(forward);
-        if (depth <= 0.0 || depth >= nearest)
+        if (depth <= 0.0 || depth >= nearest || (!infiltrator && depth >= SightCells * Units))
         {
             continue;
         }
@@ -1031,7 +1198,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         {
             continue;
         }
-        if (!freeLook)
+        if (!freeLook && !infiltrator)
         {
             // 29ef requires the enemy sight flag as well as a visible sprite in the centre column.
             const Double2 start(camera.x, camera.y);
@@ -1047,33 +1214,45 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         for (int y = std::max(0, first); y < std::min(sprite.height, end); ++y)
         {
             if (sprite.pixels[y * sprite.width + u] == 0) continue;
-            if (target.scenery >= 0 && sceneryDepth < depth)
+            if (target.scenery >= 0 && coverHit.depth < depth)
             {
                 const auto &p = level.placements[target.scenery];
                 const auto &cover = level.sprites[level.scenerySprite(p.flat)];
                 const double actorHeight = facing.elevation + (sprite.height - y - 0.5) * facing.scale;
-                const double h = eye + (actorHeight - eye) * sceneryDepth / depth;
+                const double h = eye + (actorHeight - eye) * coverHit.depth / depth;
                 const int row = MathUtils::floorToInt(cover.height - (h - p.elevation * Units) / level.flats[p.flat].scale());
-                if (freeLook || (row >= 0 && row < cover.height && cover.pixels[row * cover.width + sceneryColumn]))
+                if (freeLook || (row >= 0 && row < cover.height && cover.pixels[row * cover.width + coverHit.column]))
                 {
                     ++covered;
                     continue;
                 }
             }
+            if (!freeLook && infiltrator)
+            {
+                // Classic can hit any exposed pixel in this column, even in the open half of a diagonal cell.
+                const double height = facing.elevation + (sprite.height - y - 0.5) * facing.scale;
+                const double aimedSlope = (height - eye) / depth;
+                bool blocksWholeColumn = false;
+                const auto wall = mapHitDepth(level, camera, forward, depth / Units, aimedSlope, true, &blocksWholeColumn);
+                if (blocksWholeColumn) break;
+                if (wall && *wall < depth / Units) continue;
+                if (firstScenery(level, camera, eyeXZ, forward, aimedSlope, true, depth).placement >= 0) continue;
+            }
             visible = true;
+            if (infiltrator) break;
         }
         // 2a42 rejects a classic target when a quarter of its projected column is covered.
-        if (visible && covered * 4 < sprite.height)
+        if (visible && (infiltrator || covered * 4 < sprite.height))
         {
             nearest = depth;
             target.actor = i;
         }
     }
-    if (target.actor >= 0) target.scenery = -1;
+    if (target.actor >= 0 || coverHit.depth >= SightCells * Units) target.scenery = -1;
     if (freeLook && (target.actor >= 0 || target.scenery >= 0))
     {
         // All Modern targets lie on one crosshair ray. Only the nearest opaque sprite needs a map trace.
-        const double depth = (target.actor >= 0 ? nearest : sceneryDepth) / Units;
+        const double depth = (target.actor >= 0 ? nearest : coverHit.depth) / Units;
         const auto obstruction = mapHitDepth(level, camera, forward, depth, slope, true);
         if (obstruction && *obstruction < depth) return {};
     }

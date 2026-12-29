@@ -72,6 +72,8 @@ namespace Rampage
 
         const EnemyInfo &info() const { return Enemies[static_cast<size_t>(type)]; }
         int maxHealth() const { return info().health; }
+        // Half the widest live CSM-101 frame (122 texels at 0.75 scale), in map units.
+        int wallRadius() const { return type == ActorType::Infiltrator ? 46 : 0; }
         int lightRadius() const;
     };
 
@@ -184,6 +186,7 @@ namespace Rampage
         ArenaRandom random{static_cast<uint32_t>(Random().next()) | 1u}; // Retail seeds from the clock, always odd.
 
         void spawn(ActorType type, int x, int y, Edition edition = Edition::Retail);
+        void restoreWallClearance(const Level &level);
         ActorView view(const Actor &actor, Int2 player) const;
         std::optional<PickupNotice> takeItem(Pickup item, int floor);
         int dropAt(int cell) const;

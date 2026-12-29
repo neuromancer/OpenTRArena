@@ -441,5 +441,6 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
     }
     in.stream >> std::ws;
     require(in.stream.eof());
+    actors.restoreWallClearance(level);
     return game;
 }

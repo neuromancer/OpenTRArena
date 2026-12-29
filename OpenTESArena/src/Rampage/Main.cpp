@@ -1738,7 +1738,7 @@ namespace
         if (actor.position != goal || actor.heading != 320)
             throw std::runtime_error(std::string(actor.info().name) + " missed its waypoint on a diagonal");
 
-        const Int2 atWall(goal.x, 2 * ActorSystem::Units - 1);
+        const Int2 atWall(goal.x, 2 * ActorSystem::Units - std::max(1, actor.wallRadius()));
         room.walls[2 * room.width + 1] = 0x0101;
         actor.position = atWall;
         actor.waypoint = atWall + Int2(0, 1);
@@ -1746,6 +1746,127 @@ namespace
         room.actors.step(room, camera, events, false, false);
         if (actor.position != atWall || actor.waypoint)
             throw std::runtime_error(std::string(actor.info().name) + " failed to abandon a blocked final step");
+    }
+
+    void checkInfiltratorEncounter(Edition edition)
+    {
+        auto level = loadLevel(edition, edition == Edition::Retail ? 3 : 4);
+        auto &actors = level.actors;
+        const auto type = ActorType::Infiltrator;
+        if (edition == Edition::Demo && !actors.definitions[static_cast<int>(type)].exposed) return;
+        constexpr int units = ActorSystem::Units;
+        level.width = 20;
+        level.height = 8;
+        level.boxScale = 256;
+        level.ceilingUnits = 100;
+        level.walls.assign(level.width * level.height, 0);
+        level.floors.assign(level.walls.size(), 0);
+        level.placements.clear();
+        level.doors.clear();
+        actors.instances.clear();
+        actors.spawn(type, 15, 3, edition);
+        Actor &enemy = actors.instances.front();
+        enemy.heading = 384;
+        actors.random.srand(17);
+        EncounterEvents events;
+        const auto expectContact = [&](Camera camera, bool visible) {
+            // The activation tick evaluates sight before the enemy takes a step.
+            enemy.active = false;
+            actors.step(level, camera, events, false, false);
+            if (enemy.seesPlayer != visible || (actors.aim(level, camera, false).actor == 0) != visible ||
+                (actors.aim(level, camera, true).actor == 0) != visible)
+                throw std::runtime_error("Infiltrator sight and targeting disagreed with the clear line of fire");
+        };
+        const Camera corridor{2.5, 3.5, 0.0}; // Thirteen clear cells to a standing Infiltrator.
+        const Int2 spawn = enemy.position;
+        const int spawnCell = 3 * level.width + 15;
+        const int marker = level.itemFlats[12 + static_cast<int>(type)];
+        level.walls[spawnCell] = 0x8000 | marker;
+        level.flats[marker].flags |= 1;
+        if (level.blocksSight(15, 3) || level.blocksMovementMask(spawn, true))
+            throw std::runtime_error("The original spawn marker blocked the living Infiltrator");
+        expectContact(corridor, true);
+        actors.weapon = EquippedWeapon(WeaponType::Vtec);
+        actors.stats.watts = 50;
+        actors.weapon.animation.setStateIndex(EquippedWeapon::Ready);
+        actors.fire(level, corridor, true, events);
+        if (enemy.health != enemy.maxHealth() - (50 - enemy.info().resistance))
+            throw std::runtime_error("A clear shot at a distant Infiltrator did no damage");
+        enemy.frame = 4;
+        actors.step(level, corridor, events, false, false);
+        if (enemy.position.x >= spawn.x) throw std::runtime_error("A distant Infiltrator did not approach the player");
+
+        enemy.position = spawn;
+        enemy.heading = 384;
+        enemy.frame = 2;
+        expectContact({0.25, 3.5, 0.0}, false); // Outside the 15-cell activation range.
+        const int cover = 3 * level.width + 13;
+        level.walls[cover] = 0x0101;
+        expectContact(corridor, false);
+        level.walls[cover] = 0;
+        const int flat = static_cast<int>(level.flats.size());
+        level.flats.push_back({static_cast<int>(level.sprites.size()), 1, 1});
+        level.sprites.push_back({32, 128, std::vector<uint8_t>(32 * 128, 1)});
+        level.placements.push_back({13, 3, flat, 0.0, true});
+        expectContact(corridor, false);
+        std::fill_n(level.sprites.back().pixels.begin(), 80 * 32, 0); // Lower body covered, torso visible.
+        expectContact(corridor, true);
+        level.placements.clear();
+
+        const int wall = 3 * level.width + 6;
+        level.walls[wall] = 0xD001;
+        enemy.position = {6 * units + 16, 3 * units + 96};
+        const Camera besideDiagonal{2.5, 2.875, std::atan2(0.875, 3.625)};
+        expectContact(besideDiagonal, true);
+        enemy.cooldown = 0;
+        actors.step(level, besideDiagonal, events, false, false);
+        if (enemy.pose != Actor::Attack) throw std::runtime_error("An exposed Infiltrator stayed idle beside a diagonal");
+        enemy.pose = Actor::Walk;
+        enemy.frame = 2;
+        expectContact({9.5, 3.75, std::numbers::pi}, false);
+        const Int2 besideWall(6 * units + 23, 3 * units + 89); // Just over one body radius from the diagonal.
+        enemy.position = besideWall;
+        enemy.waypoint = besideWall + Int2(units, -units);
+        enemy.frame = 4;
+        actors.step(level, besideDiagonal, events, false, false);
+        if (enemy.position != besideWall || enemy.waypoint)
+            throw std::runtime_error("An Infiltrator stepped into a diagonal wall");
+
+        // A diagonal stride into the west face of a solid wall should slide along it at body clearance.
+        level.walls[wall] = 0x0101;
+        const Int2 tangent(6 * units - enemy.wallRadius(), 3 * units + 32);
+        enemy.position = tangent;
+        enemy.waypoint = tangent + Int2(units, units);
+        enemy.frame = 4;
+        actors.step(level, corridor, events, false, false);
+        if (enemy.position.x != tangent.x || enemy.position.y <= tangent.y)
+            throw std::runtime_error("An Infiltrator clipped into a wall or lost its slide along it");
+        enemy.position.x = 6 * units - 1; // Position permitted in older saves.
+        actors.restoreWallClearance(level);
+        if (enemy.position.x > tangent.x || enemy.position.x / units != 5 || enemy.waypoint)
+            throw std::runtime_error("A saved Infiltrator was left in the wall");
+        enemy.position = {6 * units + 64, 3 * units + 64};
+        actors.restoreWallClearance(level);
+        if (level.blocksActor(enemy.position.x / units, enemy.position.y / units))
+            throw std::runtime_error("A saved Infiltrator could not leave a solid cell");
+
+        level.walls[wall] = 0xB001;
+        auto &door = level.doors.try_emplace(wall, level, 6, 3).first->second;
+        enemy.position = tangent;
+        enemy.waypoint = tangent + Int2(units, 0);
+        actors.step(level, corridor, events, false, false);
+        if (enemy.position.x <= tangent.x || door.stateType != VoxelDoorAnimationStateType::Opening || !actors.occupiesCell({6, 3}))
+            throw std::runtime_error("An Infiltrator failed to open and occupy a doorway at body clearance");
+        enemy.active = false;
+        if (!actors.occupiesCell({6, 3})) throw std::runtime_error("A door could close on a dormant Infiltrator");
+        enemy.active = true;
+
+        level.walls[wall] = 0x1800; // A walkable quarter-cell platform.
+        enemy.position = tangent;
+        enemy.waypoint = tangent + Int2(units, 0);
+        actors.step(level, corridor, events, false, false);
+        if (enemy.position.x <= tangent.x || enemy.elevation != units / 4)
+            throw std::runtime_error("An Infiltrator walked into the side of a low platform");
     }
 
     void checkSkimmerShots(Edition edition)
@@ -3044,6 +3165,7 @@ int main(int argc, char **argv)
         {
             checkAudio(data.edition == Edition::Demo ? 4 : 1, roms != nullptr);
             checkSkimmerShots(data.edition);
+            checkInfiltratorEncounter(data.edition);
             checkRenderers(*game, modern, saves);
             if (data.edition == Edition::Demo)
                 std::cout << "Demo menu, equipment, V-Tec pickup and exit verified\n";
