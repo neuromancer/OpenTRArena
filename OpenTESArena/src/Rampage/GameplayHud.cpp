@@ -549,6 +549,15 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         drawFullMap(level, camera);
         add(fullMap, {ScreenWidth - fullMap.getWidth(), 0}, right, top);
     }
+    if (!state.cheatNotice.empty())
+    {
+        if (state.cheatNotice != lastCheatNotice)
+        {
+            cheatLabel = makeHudLabel(renderer, state.cheatNotice, pal[14]);
+            lastCheatNotice = state.cheatNotice;
+        }
+        add(cheatLabel, {(ScreenWidth - cheatLabel.getWidth()) / 2, 38}, 0, top);
+    }
     if (state.hitFlashSeconds > 0.0)
         elements.emplace_back(hitFlash.get(), viewport);
     return elements;

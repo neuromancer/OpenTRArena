@@ -147,6 +147,7 @@ namespace
                                           {{5, 90, 94, 16}, SDLK_s},   {{221, 178, 94, 16}, SDLK_ESCAPE},
                                           {{255, 97, 61, 20}, SDLK_e}, {{255, 117, 61, 20}, SDLK_o},
                                           {{255, 137, 61, 20}, SDLK_h}};
+    constexpr char AccessCardRequired[] = "ACCESS CARD REQUIRED";
 
     struct Game : GameSession
     {
@@ -199,10 +200,16 @@ namespace
             setCombatMusic(audio.getCurrentMusic(), level->actors.combatMusic);
         }
 
+        void enableCheats()
+        {
+            level->actors.stats.cheats.enabled = true;
+            hud.showCheatNotice("CHEATS ENABLED (CTRL+1-5)");
+        }
+
         void enterLevel()
         {
             level->actors.difficulty = difficulty;
-            if (unlockCheatsAtLaunch) level->actors.stats.cheats.enabled = true;
+            if (unlockCheatsAtLaunch) enableCheats();
             ++levelGeneration;
             screen = Screen::Level;
             message.clear();
@@ -471,11 +478,7 @@ namespace
                 if (hud.hitFlashSeconds == 0.0) playCinematic(Cinematic::Defeat);
                 return;
             }
-            if (!hud.notice.text.empty())
-            {
-                hud.noticeSeconds -= dt;
-                if (hud.noticeSeconds <= 0.0) hud.notice = {};
-            }
+            hud.updateNotices(dt);
             EncounterEvents events;
             const uint64_t before = level->actors.ticks;
             level->update(camera, dt, events, freeLook, triggerHeld);
@@ -511,7 +514,7 @@ namespace
                 if (wasTouching) return;
                 if (stairs > 0 && level->requiresAccessCard() && level->actors.stats.accessThrough < level->number)
                 {
-                    hud.showNotice({"ACCESS CARD REQUIRED", 4});
+                    hud.showNotice({AccessCardRequired, 4});
                     return;
                 }
                 const int destination = level->number + stairs;
@@ -1088,21 +1091,31 @@ namespace
             auto &cheats = stats.cheats;
             if (!cheats.enabled && held[SDL_SCANCODE_R] && held[SDL_SCANCODE_G] && held[SDL_SCANCODE_K] && held[SDL_SCANCODE_O])
             {
-                cheats.enabled = true;
+                game.enableCheats();
                 cancelCtrlFire();
                 waiting = true;
                 return true;
             }
             if (ctrl && cheats.enabled)
             {
-                if (held[SDL_SCANCODE_1]) cheats.fullMap = !cheats.fullMap;
-                else if (held[SDL_SCANCODE_2]) cheats.unlimitedAmmo = !cheats.unlimitedAmmo;
-                else if (held[SDL_SCANCODE_3]) cheats.noDamage = !cheats.noDamage;
-                else if (held[SDL_SCANCODE_4]) stats.weapons = game.allWeapons();
+                const auto toggle = [&](bool &enabled, std::string name) {
+                    enabled = !enabled;
+                    game.hud.showCheatNotice(name + (enabled ? " ON" : " OFF"));
+                };
+                if (held[SDL_SCANCODE_1]) toggle(cheats.fullMap, "FULL MAP");
+                else if (held[SDL_SCANCODE_2]) toggle(cheats.unlimitedAmmo, "UNLIMITED AMMO");
+                else if (held[SDL_SCANCODE_3]) toggle(cheats.noDamage, "INVULNERABILITY");
+                else if (held[SDL_SCANCODE_4])
+                {
+                    stats.weapons = game.allWeapons();
+                    game.hud.showCheatNotice("ALL WEAPONS AVAILABLE");
+                }
                 else if (held[SDL_SCANCODE_5])
                 {
                     stats.accessThrough = std::max(stats.accessThrough, game.level->number);
                     game.touchingStair = false;
+                    if (game.hud.notice.text == AccessCardRequired) game.hud.notice = {};
+                    game.hud.showCheatNotice("FLOOR ACCESS GRANTED");
                 }
                 else return false;
                 cancelCtrlFire();
@@ -2056,6 +2069,8 @@ namespace
             const auto &stats = launched->level->actors.stats;
             if (!stats.cheats.enabled || stats.cheats.fullMap || stats.cheats.unlimitedAmmo || stats.cheats.noDamage ||
                 stats.weapons.count() != 1) throw std::runtime_error("--cheats changed a starting effect or weapon");
+            if (launched->hud.cheatNotice != "CHEATS ENABLED (CTRL+1-5)")
+                throw std::runtime_error("Missing HUD confirmation for --cheats");
             GameplayInput keys;
             keys.handle(*launched, SDL_SCANCODE_4, true);
             keys.handle(*launched, SDL_SCANCODE_LCTRL, true);
@@ -2321,34 +2336,49 @@ namespace
         auto &actors = game.level->actors;
         auto &s = actors.stats;
         GameplayInput keys;
-        const auto command = [&](SDL_Scancode digit) {
+        const auto command = [&](SDL_Scancode digit, std::string_view expected) {
             keys.handle(game, SDL_SCANCODE_LCTRL, true);
             keys.handle(game, digit, true);
             keys.handle(game, digit, false);
             keys.handle(game, SDL_SCANCODE_LCTRL, false);
+            if (game.hud.cheatNotice != expected)
+                throw std::runtime_error("Unexpected cheat confirmation for " + std::string(SDL_GetScancodeName(digit)));
         };
+        const auto floorScan = game.hud.notice;
         keys.handle(game, SDL_SCANCODE_R, true);
         keys.handle(game, SDL_SCANCODE_G, true);
         keys.handle(game, SDL_SCANCODE_K, true);
-        command(SDL_SCANCODE_4);
+        command(SDL_SCANCODE_4, "");
         if (s.cheats.enabled || s.weapons.count() != 1) throw std::runtime_error("Incomplete chord unlocked cheats");
         keys.handle(game, SDL_SCANCODE_O, true);
         for (auto k : {SDL_SCANCODE_R, SDL_SCANCODE_G, SDL_SCANCODE_K, SDL_SCANCODE_O}) keys.handle(game, k, false);
+        if (game.hud.cheatNotice != "CHEATS ENABLED (CTRL+1-5)" || game.hud.notice != floorScan)
+            throw std::runtime_error("Unlocking cheats should confirm the shortcut and preserve the floor scan");
+        game.hud.updateNotices(std::max(game.hud.noticeSeconds, game.hud.cheatNoticeSeconds));
         const auto before = captureView(display, game);
-        command(SDL_SCANCODE_1);
+        command(SDL_SCANCODE_1, "FULL MAP ON");
         const auto map = captureView(display, game);
         const auto mapPixel = [&](int x, int y) { return map[(y + 1) * ScreenWidth + 318 - x]; };
         if (!s.cheats.fullMap || map[218] != Colors::Black.toRGBA() ||
             mapPixel(static_cast<int>(game.camera.x), static_cast<int>(game.camera.y)) != game.level->palette[14].toRGBA() ||
             mapPixel(51, 21) != game.level->palette[0xE4].toRGBA())
             throw std::runtime_error("Ctrl+1 did not draw the full map, player or access card");
-        command(SDL_SCANCODE_1);
-        if (captureView(display, game) != before) throw std::runtime_error("Ctrl+1 did not remove the overlay");
-        command(SDL_SCANCODE_1);
-        command(SDL_SCANCODE_2);
-        command(SDL_SCANCODE_3);
+        game.hud.updateNotices(1.0);
+        if (captureView(display, game) != map) throw std::runtime_error("Cheat confirmation cleared too soon");
+        game.hud.updateNotices(1.0);
+        if (captureView(display, game) == map) throw std::runtime_error("Cheat confirmation was invisible on the full map");
+        command(SDL_SCANCODE_1, "FULL MAP OFF");
+        if (captureView(display, game) == before) throw std::runtime_error("Missing map-off confirmation");
+        game.hud.updateNotices(game.hud.cheatNoticeSeconds);
+        if (!game.hud.cheatNotice.empty() || captureView(display, game) != before)
+            throw std::runtime_error("The map overlay or cheat confirmation stayed on screen");
+        command(SDL_SCANCODE_1, "FULL MAP ON");
+        command(SDL_SCANCODE_2, "UNLIMITED AMMO ON");
+        command(SDL_SCANCODE_3, "INVULNERABILITY ON");
+        command(SDL_SCANCODE_3, "INVULNERABILITY OFF");
+        command(SDL_SCANCODE_3, "INVULNERABILITY ON");
         const auto ammo = s.ammo;
-        command(SDL_SCANCODE_4);
+        command(SDL_SCANCODE_4, "ALL WEAPONS AVAILABLE");
         if (!s.cheats.unlimitedAmmo || !s.cheats.noDamage || !s.weapons.all() || s.vtecParts.any() || s.ammo != ammo)
             throw std::runtime_error("Incorrect retail cheat grants");
         const auto ready = [&]() {
@@ -2366,7 +2396,7 @@ namespace
                 s.ammo != ammo || view == captureView(display, game))
                 throw std::runtime_error(std::string("Granted weapon did not fire with unlimited ammo: ") + Weapons[i].name);
         }
-        command(SDL_SCANCODE_2);
+        command(SDL_SCANCODE_2, "UNLIMITED AMMO OFF");
         ready();
         game.fire();
         if (s.ammo[PlayerStats::Charge] != 1000 - s.watts) throw std::runtime_error("PPC did not spend charge after Ctrl+2");
@@ -2379,12 +2409,14 @@ namespace
         if (game.level->number != 4 || game.hud.notice.text != "ACCESS CARD REQUIRED")
             throw std::runtime_error("Cheat check did not reach a locked stair");
         const int score = s.score;
-        command(SDL_SCANCODE_5);
+        command(SDL_SCANCODE_5, "FLOOR ACCESS GRANTED");
         if (s.accessThrough != 4 || s.score != score) throw std::runtime_error("Ctrl+5 clearance or score mismatch");
+        if (!game.hud.notice.text.empty()) throw std::runtime_error("The access-card warning stayed after Ctrl+5 granted access");
         const auto file = directory / "cheats";
         saveGame(directory, file, "Retail cheats", game);
         const auto saved = loadGame(file);
         const auto &p = saved.level->actors.stats;
+        if (!saved.hud.cheatNotice.empty()) throw std::runtime_error("Loading replayed a previous cheat confirmation");
         if (!p.cheats.enabled || !p.cheats.fullMap || !p.cheats.noDamage || p.cheats.unlimitedAmmo ||
             !p.weapons.all() || p.accessThrough != 4 || p.ammo != s.ammo)
             throw std::runtime_error("Cheat settings and inventory did not survive a save");

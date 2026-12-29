@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <string_view>
 
 #include "Scene.h"
@@ -16,11 +17,33 @@ namespace Rampage
         bool showMap = true, showTarget = true, walking = false;
         PickupNotice notice;
         double noticeSeconds = 0.0, hitFlashSeconds = 0.0;
+        std::string cheatNotice;
+        double cheatNoticeSeconds = 0.0;
 
         void showNotice(PickupNotice value, int ticks = 10)
         {
             notice = value;
             noticeSeconds = ticks * ActorSystem::Tick;
+        }
+
+        void showCheatNotice(std::string_view text)
+        {
+            cheatNotice = text;
+            cheatNoticeSeconds = 2.0;
+        }
+
+        void updateNotices(double dt)
+        {
+            if (!notice.text.empty())
+            {
+                noticeSeconds -= dt;
+                if (noticeSeconds <= 0.0) notice = {};
+            }
+            if (!cheatNotice.empty())
+            {
+                cheatNoticeSeconds -= dt;
+                if (cheatNoticeSeconds <= 0.0) cheatNotice.clear();
+            }
         }
     };
 
@@ -69,6 +92,8 @@ namespace Rampage
         PlayerStats::Ammo lastAmmo = PlayerStats::Bullets;
         bool lastAccess = false, lastAutomatic = false;
         PickupNotice lastNotice;
+        std::string lastCheatNotice;
+        ScopedUiTextureRef cheatLabel;
         std::optional<std::array<int, 3>> lastVitals;
         std::optional<ScannerView> lastScanner;
         std::vector<RenderElement2D> elements;
