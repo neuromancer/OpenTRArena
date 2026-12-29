@@ -1695,6 +1695,59 @@ namespace
             throw std::runtime_error("Crosshair sampled the wrong side of an asymmetric sprite");
     }
 
+    void checkEnemyWaypoint(const ActorSystem &actors, const Actor &source)
+    {
+        Level room;
+        room.width = room.height = 3;
+        room.walls.resize(room.width * room.height);
+        room.floors.resize(room.walls.size());
+        Actor &actor = room.actors.instances.emplace_back();
+        actor.type = source.type;
+        actor.health = actor.maxHealth();
+        actor.animation = source.animation;
+        actor.animation.setStateIndex(0);
+        const bool skimmer = actor.type == ActorType::Skimmer;
+        const Int2 goal(192, 192);
+        actor.position = goal - Int2(0, skimmer ? 32 : 12);
+        actor.waypoint = goal;
+        actor.heading = 0; // Walking along +map Y crosses a player looking along +map X from right to left.
+        actor.active = true;
+        actor.cooldown = 3;
+        const Camera camera{1.25, 1.5, 0.0};
+        EncounterEvents events;
+        room.actors.step(room, camera, events, false, false);
+        if (actor.position != goal || actor.heading != 0)
+            throw std::runtime_error(std::string(actor.info().name) + " overshot or turned during its last step");
+
+        const auto &art = actors.definitions[static_cast<int>(actor.type)];
+        const int profile = art.firstSprite +
+            art.animation.getLinearizedKeyframeIndex(0, skimmer ? 0 : 2, skimmer ? 2 : actor.frame);
+        const auto facingLeft = actors.view(actor, goal - Int2(32, 0)), facingRight = actors.view(actor, goal + Int2(32, 0));
+        if (facingLeft.sprite != profile || !facingLeft.mirrored || facingRight.sprite != profile || facingRight.mirrored)
+            throw std::runtime_error(std::string(actor.info().name) + " showed the wrong profile while crossing the player");
+
+        room.actors.step(room, camera, events, false, false);
+        if (actor.position != goal)
+            throw std::runtime_error(std::string(actor.info().name) + " stepped backwards after reaching its waypoint");
+
+        const int offset = skimmer ? 24 : 8;
+        actor.position = goal + Int2(offset, offset);
+        actor.waypoint = goal;
+        actor.heading = 320; // Toward both decreasing map coordinates.
+        room.actors.step(room, camera, events, false, false);
+        if (actor.position != goal || actor.heading != 320)
+            throw std::runtime_error(std::string(actor.info().name) + " missed its waypoint on a diagonal");
+
+        const Int2 atWall(goal.x, 2 * ActorSystem::Units - 1);
+        room.walls[2 * room.width + 1] = 0x0101;
+        actor.position = atWall;
+        actor.waypoint = atWall + Int2(0, 1);
+        actor.heading = 0;
+        room.actors.step(room, camera, events, false, false);
+        if (actor.position != atWall || actor.waypoint)
+            throw std::runtime_error(std::string(actor.info().name) + " failed to abandon a blocked final step");
+    }
+
     void checkSkimmerShots(Edition edition)
     {
         auto level = loadLevel(edition, 4);
@@ -1703,6 +1756,7 @@ namespace
         actors.spawn(ActorType::Skimmer, 57, 3, edition);
         Actor &skimmer = actors.instances.front();
         skimmer.active = true;
+        checkEnemyWaypoint(actors, skimmer);
         const auto sight = [&](double playerY) {
             const double x = 54.25;
             const double dx = skimmer.position.x / double(ActorSystem::Units) - x;
@@ -2226,6 +2280,7 @@ namespace
         const auto it = std::find_if(actors.instances.begin(), actors.instances.end(), [type](const Actor &a) { return a.type == type; });
         if (it == actors.instances.end()) throw std::runtime_error("Missing retail enemy on floor " + std::to_string(level.number));
         Actor &enemy = *it;
+        if (type == ActorType::Infiltrator) checkEnemyWaypoint(actors, enemy);
         // Isolate this encounter on a clear ten-cell approach in its own retail map.
         int run = 0, cell = 0;
         for (; cell < level.width * level.height; ++cell)

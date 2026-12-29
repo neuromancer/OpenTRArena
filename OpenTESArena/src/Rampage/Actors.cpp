@@ -287,7 +287,15 @@ namespace
             return (speed * MathUtils::roundToInt(32767.0 * direction)) >> 16;
         };
         const Int2 from = actor.position;
-        const Int2 next{from.x + component(std::sin(angle)), from.y + component(std::cos(angle))};
+        const Int2 stride(component(std::sin(angle)), component(std::cos(angle)));
+        Int2 next = from + stride;
+        // Finish a short leg facing the waypoint, through the same collision checks as a full stride.
+        if (actor.waypoint)
+        {
+            const Int2 remaining = *actor.waypoint - from;
+            if (remaining.x * remaining.x + remaining.y * remaining.y <= stride.x * stride.x + stride.y * stride.y)
+                next = *actor.waypoint;
+        }
         const Int2 nextCell = cellOf(next);
         if (actor.type >= ActorType::Terminator)
         {
@@ -302,8 +310,9 @@ namespace
                 break;
             }
         }
-        if (actor.type != ActorType::Seeker && (std::abs(actor.position.x - from.x) < std::abs(next.x - from.x) / 2 ||
-                                                 std::abs(actor.position.y - from.y) < std::abs(next.y - from.y) / 2))
+        if ((actor.position == from && actor.waypoint == next) ||
+            (actor.type != ActorType::Seeker && (std::abs(actor.position.x - from.x) < std::abs(next.x - from.x) / 2 ||
+                                                 std::abs(actor.position.y - from.y) < std::abs(next.y - from.y) / 2)))
         {
             actor.position = from;
             actor.waypoint.reset();
@@ -465,8 +474,9 @@ std::optional<Int2> Rampage::ActorSystem::chooseWaypoint(const Level &level, con
     }
     for (const Int2 cell : waypoints)
     {
+        const Int2 center = cellCenter(cell);
         const int d = ArenaMathUtils::getApproximateEuclideanDistance(here, cell);
-        if (!clearSight(level, here, cell))
+        if (center == actor.position || !clearSight(level, here, cell))
         {
             continue;
         }
@@ -476,7 +486,7 @@ std::optional<Int2> Rampage::ActorSystem::chooseWaypoint(const Level &level, con
         }
         nearest = d;
         previous = best;
-        best = cellCenter(cell);
+        best = center;
     }
     if (!evade && previous && random.next(4) != 0)
     {
@@ -666,11 +676,6 @@ void Rampage::ActorSystem::moveEnemy(Level &level, Actor &actor, Int2 player, in
         --actor.cooldown;
     }
 
-    if (actor.waypoint && ArenaMathUtils::getApproximateEuclideanDistance(actor.position, *actor.waypoint) <= 30)
-    {
-        actor.position = *actor.waypoint;
-        actor.waypoint.reset();
-    }
     if (!actor.waypoint && !seeker && actor.seesPlayer && range <= 8 * Units)
     {
         if (actor.cooldown > 0 || !turnToward(actor, bearing(actor.position, player)))
@@ -805,11 +810,6 @@ void Rampage::ActorSystem::moveGroundEnemy(Level &level, Actor &actor, Int2 play
     default: break;
     }
 
-    if (actor.waypoint && ArenaMathUtils::getApproximateEuclideanDistance(actor.position, *actor.waypoint) <= 20)
-    {
-        actor.position = *actor.waypoint;
-        actor.waypoint.reset();
-    }
     if (node) actor.frame = (actor.frame + 1) % 6;
     else if (actor.frame != 2 || actor.waypoint) actor.frame = actor.frame == 10 ? 2 : actor.frame + 1;
     if (!actor.waypoint && actor.seesPlayer && range <= 8 * Units)
@@ -934,6 +934,7 @@ void Rampage::ActorSystem::step(Level &level, const Camera &camera, EncounterEve
         }
         else
         {
+            if (actor.waypoint == actor.position) actor.waypoint.reset();
             if (actor.type < ActorType::Terminator) moveEnemy(level, actor, player, range, events);
             else moveGroundEnemy(level, actor, player, range, events);
         }
