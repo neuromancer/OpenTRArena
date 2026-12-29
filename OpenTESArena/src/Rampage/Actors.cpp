@@ -234,7 +234,7 @@ namespace
         {
             // The DOS direction table scales speed by approximately one half.
             constexpr double range = (FirstShotStep + (SightCells - 1) * ShotStep) / (2.0 * Units);
-            const Double2 start(camera.x, camera.y), forward(std::cos(camera.angle), std::sin(camera.angle));
+            const Double2 start(camera.x, camera.y), forward = camera.forward();
             const double slope = std::tan(camera.pitch);
             std::optional<double> depth;
             if (scenery >= 0)
@@ -962,7 +962,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
 {
     const Int2 player = playerPosition(camera);
     const Double2 eyeXZ = freeLook ? Double2(camera.x, camera.y) * Units : Double2(player.x, player.y);
-    const Double2 forward(std::cos(camera.angle), std::sin(camera.angle));
+    const Double2 forward = camera.forward(), right = forward.rightPerp();
     const double eye = (camera.elevation + 0.5) * Units;
     const double slope = freeLook ? std::tan(camera.pitch) : 0.0;
     Target target;
@@ -975,11 +975,11 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         if ((!flat.solid() && flat.threshold == 0) || (!p.floorLayer && level.walls[p.y * level.width + p.x] == 0)) continue;
         const Int2 center = cellCenter({p.x, p.y});
         const Double2 diff = Double2(center.x, center.y) - eyeXZ;
-        const double depth = diff.x * forward.x + diff.y * forward.y;
+        const double depth = diff.dot(forward);
         if (depth <= 0 || depth >= sceneryDepth) continue;
         const Sprite &sprite = level.sprites[level.scenerySprite(p.flat)];
         const double scale = flat.scale();
-        const int u = MathUtils::floorToInt(sprite.width * 0.5 + (diff.x * forward.y - diff.y * forward.x) / scale);
+        const int u = MathUtils::floorToInt(sprite.width * 0.5 - diff.dot(right) / scale);
         if (u < 0 || u >= sprite.width) continue;
         const double bottom = std::max(0.0, p.elevation);
         const double top = std::min(p.elevation + sprite.height * scale / Units, level.ceilingUnits / 100.0);
@@ -1010,15 +1010,15 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         {
             continue;
         }
-        const Int2 diff = actor.position - player;
-        const double depth = diff.x * forward.x + diff.y * forward.y;
+        const Double2 diff = Double2(actor.position.x, actor.position.y) - eyeXZ;
+        const double depth = diff.dot(forward);
         if (depth <= 0.0 || depth >= nearest)
         {
             continue;
         }
         const auto facing = view(actor, player);
         const Sprite &sprite = level.sprites[facing.sprite];
-        const int column = MathUtils::floorToInt(sprite.width * 0.5 + (diff.x * forward.y - diff.y * forward.x) / facing.scale);
+        const int column = MathUtils::floorToInt(sprite.width * 0.5 - diff.dot(right) / facing.scale);
         if (column < 0 || column >= sprite.width)
         {
             continue;

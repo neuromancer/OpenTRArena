@@ -19,6 +19,9 @@ namespace
 {
     using namespace Rampage;
     constexpr int ScannerX = 252, ScannerY = 106, VitalsY = 156;
+    constexpr Int2 ScannerMapCenter(31, 41);
+    constexpr int HintDirections = 32, HintHeight = 13;
+    constexpr double HintStep = 2.0 * std::numbers::pi / HintDirections;
     const TextRenderShadowInfo HudShadow(-1, 1, Colors::Black);
 
     int mapDirection(double angle)
@@ -119,6 +122,30 @@ namespace
     {
         TextRenderUtils::drawTextLine(text, font, x, y, color, nullptr, &HudShadow, pixels);
     }
+
+    ScopedUiTextureRef makeObjectiveHint(Renderer &renderer, const FontDefinition &font, std::string_view text, Color color)
+    {
+        const int width = 17 + TextRenderUtils::getLinePixelWidth(text, font);
+        auto texture = makeTexture(renderer, width, HintDirections * HintHeight);
+        auto pixels = clearTexture(texture, Color(0, 0, 0, 160).toRGBA());
+        for (int i = 0; i < HintDirections; ++i)
+        {
+            auto frame = pixels.slice(0, i * HintHeight, width, HintHeight);
+            const double angle = i * HintStep;
+            const Double2 forward(std::sin(angle), -std::cos(angle));
+            const auto point = [&](int ahead, int right) {
+                return Int2(6 + MathUtils::roundToInt(ahead * forward.x - right * forward.y),
+                            6 + MathUtils::roundToInt(ahead * forward.y + right * forward.x));
+            };
+            const Int2 tip = point(5, 0);
+            for (const Int2 end : {point(-4, 0), point(1, -3), point(1, 3)})
+                for (const Int2 p : MathUtils::bresenhamLine(end, tip))
+                    frame.set(p.x, p.y, color.toRGBA());
+            label(frame, font, 15, 3, text, color);
+        }
+        texture.unlockTexels();
+        return texture;
+    }
 } // namespace
 
 ScopedUiTextureRef Rampage::makeHudLabel(Renderer &renderer, std::string_view text, Color color)
@@ -204,6 +231,8 @@ Rampage::GameplayHud::GameplayHud(Renderer &renderer, const Level &level, bool o
     readouts = makeTexture(renderer, ScreenWidth, 60);
     vitals = makeTexture(renderer, 32, ScreenHeight - VitalsY);
     scanner = makeTexture(renderer, ScreenWidth - ScannerX, ScreenHeight - ScannerY);
+    constexpr uint8_t tip[] = {6, 6, 6, 6};
+    scannerTip = makeTexture(renderer, 2, 2, tip, &level.palette);
     crosshair.init(RendererUtils::allocReticleTexture(renderer), renderer);
     // Retail 08a3 writes palette index four to odd checkerboard pixels after drawing the HUD.
     hitFlash = makeTexture(renderer, ScreenWidth, ScreenHeight);
@@ -321,10 +350,7 @@ void Rampage::GameplayHud::drawMap(Span2D<uint32_t> pixels, const Level &level, 
             fill(pixels, 63 - 2 * i, 9 + 2 * j, 2, 2, color);
         }
     }
-    constexpr int dx[] = {0, -2, -2, -2, 0, 2, 2, 2};
-    constexpr int dy[] = {2, 2, 0, -2, -2, -2, 0, 2};
-    fill(pixels, 31, 41, 2, 2, pal[14]);
-    fill(pixels, 31 + dx[map.direction], 41 + dy[map.direction], 2, 2, pal[6]);
+    fill(pixels, ScannerMapCenter.x, ScannerMapCenter.y, 2, 2, pal[14]);
     label(pixels, font, 6, 67, "X:" + std::to_string(map.cell.x) + " Y:" + std::to_string(map.cell.y), pal[4]);
 }
 
@@ -348,31 +374,17 @@ bool Rampage::GameplayHud::updateObjectiveHint(const Level &level, const Camera 
     }
     if (!std::isfinite(nearestDistanceSq) || nearestDistanceSq == 0.0) return false;
 
-    // Ahead is up on the indicator. Increasing map yaw turns the player to the right.
-    constexpr double step = std::numbers::pi / 16.0;
-    const double bearing = std::remainder(std::atan2(offset.y, offset.x) - camera.angle, 2.0 * std::numbers::pi);
-    const int heading = MathUtils::roundToInt(bearing / step);
+    // Ahead is up on the indicator.
+    const Double2 ahead = camera.forward();
+    const double bearing = std::atan2(offset.dot(ahead.rightPerp()), offset.dot(ahead));
+    hintHeading = (MathUtils::roundToInt(bearing / HintStep) + HintDirections) % HintDirections;
     constexpr std::string_view names[] = {"V-TEC PART", "ACCESS CARD", "EXIT"};
     const auto text = names[static_cast<int>(goal)];
-    if (heading == hintHeading && text == hintLabel) return true;
     if (text != hintLabel)
-        objectiveHint = makeTexture(renderer, 17 + TextRenderUtils::getLinePixelWidth(text, font), 13);
-    auto pixels = clearTexture(objectiveHint, Color(0, 0, 0, 160).toRGBA());
-    const Color color = level.palette[14];
-    const double angle = heading * step;
-    const Double2 forward(std::sin(angle), -std::cos(angle));
-    const auto point = [&](int ahead, int right) {
-        return Int2(6 + MathUtils::roundToInt(ahead * forward.x - right * forward.y),
-                    6 + MathUtils::roundToInt(ahead * forward.y + right * forward.x));
-    };
-    const Int2 tip = point(5, 0);
-    for (const Int2 end : {point(-4, 0), point(1, -3), point(1, 3)})
-        for (const Int2 p : MathUtils::bresenhamLine(end, tip))
-            pixels.set(p.x, p.y, color.toRGBA());
-    label(pixels, font, 15, 3, text, color);
-    objectiveHint.unlockTexels();
-    hintLabel = text;
-    hintHeading = heading;
+    {
+        objectiveHint = makeObjectiveHint(renderer, font, text, level.palette[14]);
+        hintLabel = text;
+    }
     return true;
 }
 
@@ -443,6 +455,7 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
         dest.x += dx;
         dest.y += dy;
         elements.emplace_back(texture.get(), dest, viewport.containsInclusive(dest) ? Rect() : viewport);
+        return dest;
     };
     const auto &gun = actors.weapon;
     const auto &art = getWeaponArt(gun.type, pal);
@@ -480,8 +493,7 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
     }
     if (view.target < 0 && state.showMap)
     {
-        view.map = MapView{{static_cast<int>(camera.x), static_cast<int>(camera.y)},
-                           mapDirection(camera.angle) / 2, level.wallRevision};
+        view.map = MapView{{static_cast<int>(camera.x), static_cast<int>(camera.y)}, level.wallRevision};
     }
     if (view != lastScanner)
     {
@@ -508,9 +520,29 @@ Span<const RenderElement2D> Rampage::GameplayHud::draw(const Level &level, const
     add(readouts, {0, 0}, left, top);
     if (showObjectiveHint && !objectiveCells.empty() && stats.health > 0 && actors.victoryTicks < 0 &&
         updateObjectiveHint(level, camera))
-        add(objectiveHint, {(ScreenWidth - objectiveHint.getWidth()) / 2, 1}, 0, top);
+    {
+        // Clip the texture to one heading, keeping each row at the original HUD scale.
+        const int width = objectiveHint.getWidth();
+        Rect row = window.originalToNative(Rect((ScreenWidth - width) / 2, 1, width, HintHeight));
+        row.y += top;
+        const Rect sheet(row.x, row.y - hintHeading * row.height, row.width, HintDirections * row.height);
+        if (!row.isEmpty()) elements.emplace_back(objectiveHint.get(), sheet, row);
+    }
     add(vitals, {0, VitalsY}, left, bottom);
-    add(scanner, {ScannerX, ScannerY}, right, bottom);
+    const Rect scannerRect = add(scanner, {ScannerX, ScannerY}, right, bottom);
+    if (view.map)
+    {
+        constexpr Int2 tips[] = {{0, 2}, {-2, 2}, {-2, 0}, {-2, -2}, {0, -2}, {2, -2}, {2, 0}, {2, 2}};
+        const Int2 tip = ScannerMapCenter + tips[mapDirection(camera.angle) / 2];
+        // Match the scanner's nearest-neighbor texels even at fractional window scales.
+        const auto texelEdge = [&](Int2 p) {
+            return Int2(RendererUtils::getLowerBoundedPixel(double(p.x) * scannerRect.width / (ScreenWidth - ScannerX), scannerRect.width),
+                        RendererUtils::getLowerBoundedPixel(double(p.y) * scannerRect.height / (ScreenHeight - ScannerY), scannerRect.height));
+        };
+        const Int2 start = texelEdge(tip), end = texelEdge(tip + Int2(2, 2));
+        const Rect marker(scannerRect.x + start.x, scannerRect.y + start.y, end.x - start.x, end.y - start.y);
+        if (!marker.isEmpty()) elements.emplace_back(scannerTip.get(), marker, viewport);
+    }
     add(art.name, {311 - art.name.getWidth(), 189}, right, bottom);
     if (stats.cheats.fullMap)
     {

@@ -125,7 +125,7 @@ bool Rampage::SceneLighting::update(const Level &level, Int2 player, Int2 origin
         const int size = mapSize(surface);
         maps[i].assign(size * size, surface == LitSurface::Horizontal ? 13 : 12);
     }
-    // Both renderers sample this grid in floating-origin coordinates. Wall end shades are interpolated along a face.
+    // Both renderers sample X/Z relative to the floating origin. Map Y runs across a texture row and map X down it.
     for (const LevelLight &light : lights)
     {
         for (int samples : {1, 4})
@@ -135,14 +135,14 @@ bool Rampage::SceneLighting::update(const Level &level, Int2 player, Int2 origin
             const int top = std::max(0, (light.position.y - light.radius) / step);
             const int right = std::min(level.width * samples, (light.position.x + light.radius) / step);
             const int bottom = std::min(level.height * samples, (light.position.y + light.radius) / step);
-            for (int z = top; z <= bottom; ++z)
+            for (int x = left; x <= right; ++x)
             {
-                for (int x = left; x <= right; ++x)
+                for (int y = top; y <= bottom; ++y)
                 {
-                    const Int2 point(x * step, z * step);
+                    const Int2 point(x * step, y * step);
                     const int d = ArenaMathUtils::getApproximateEuclideanDistance(point, light.position);
                     if (d >= light.radius) continue;
-                    const int index = ((z - origin.y * samples) & (size - 1)) * size + ((x - origin.x * samples) & (size - 1));
+                    const int index = ((x - origin.x * samples) & (size - 1)) * size + ((y - origin.y * samples) & (size - 1));
                     if (samples == 4)
                     {
                         // de26 keeps the brightest source on the floor, fading to the solid dark row beyond its radius.

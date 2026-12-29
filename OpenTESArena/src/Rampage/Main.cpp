@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 
 #include <png.h>
 #include <sdl2-re/mt32.h>
@@ -796,6 +797,8 @@ namespace
         Options options;
         const bool objectiveHintAvailable; // Opt in with --modern at launch.
         bool modernInterface;
+        Double2 mouseRadiansPerCount;
+        double pitchLimitRadians;
 
         Display(bool modern, bool checking, RenderWindowMode windowMode = RenderWindowMode::Window)
             : objectiveHintAvailable(modern)
@@ -841,6 +844,8 @@ namespace
                 throw std::runtime_error(std::string("Could not open the game window: ") + SDL_GetError());
             }
             window.setTitle("The Terminator: Rampage");
+            updateMouseLookScale();
+            pitchLimitRadians = MathUtils::degToRad(options.getInput_CameraPitchLimit());
             if (!modernInterface) window.fixedSceneResolution = Int2(ScreenWidth, ScreenHeight);
             const auto resolution = [this]() { return modernInterface ? options.getGraphics_ResolutionScale() : 1.0; };
             fs::path data = root / "data";
@@ -886,7 +891,6 @@ namespace
                 }
                 return ui;
             };
-            RenderCamera camera;
             if (game.screen == Screen::Level || game.screen == Screen::DefeatFlash)
             {
                 if (!scene || levelGeneration != game.levelGeneration)
@@ -897,11 +901,10 @@ namespace
                 }
                 const Camera &c = game.camera;
                 // In classic mode the 320x200 view gains its 1.2x pixel height when presented, just like the HUD.
-                camera.init(Double3(c.x, c.elevation + 0.5, c.y), 90.0 - MathUtils::radToDeg(c.angle),
-                            MathUtils::radToDeg(c.pitch), options.getGraphics_VerticalFOV(), window.getSceneViewAspectRatio(), 1.0);
+                const RenderCamera camera = c.toRenderCamera(options.getGraphics_VerticalFOV(), window.getSceneViewAspectRatio());
                 const bool showCrosshair = game.showCrosshair && game.screen == Screen::Level;
                 const auto elements = hud->draw(*game.level, c, game.hud, window, showCrosshair, game.showObjectiveHint);
-                scene->draw(*game.level, camera, c.angle, makeUi(elements));
+                scene->draw(*game.level, camera, makeUi(elements));
                 return;
             }
 
@@ -943,18 +946,28 @@ namespace
             RenderElement2D element(menuTexture.get(), window.getLetterboxRect());
             RenderFrameSettings settings;
             settings.clearColor = Colors::Black;
-            renderer.submitFrame(RenderDrawCommandList(), makeUi({&element, 1}), camera, settings);
+            renderer.submitFrame(RenderDrawCommandList(), makeUi({&element, 1}), RenderCamera(), settings);
         }
 
-        void mouseLook(Camera &camera, Int2 delta) const
+        void updateMouseLookScale()
         {
-            const Int2 size = window.getLogicalDimensions();
-            const double scale = 100.0 / std::max(1, std::min(size.x, size.y));
-            const double yaw = delta.x * scale * options.getInput_HorizontalSensitivity();
-            const double pitch = delta.y * scale * options.getInput_VerticalSensitivity() *
-                                 (options.getInput_InvertVerticalAxis() ? 1 : -1);
-            turnCamera(camera, MathUtils::degToRad(yaw), MathUtils::degToRad(pitch),
-                       MathUtils::degToRad(options.getInput_CameraPitchLimit()));
+            // Use the borderless fullscreen dimensions so resizing a window doesn't change the turn per count.
+            SDL_Rect bounds{};
+            const int monitor = SDL_GetWindowDisplayIndex(window.window);
+            if (monitor < 0 || SDL_GetDisplayBounds(monitor, &bounds) != 0 || bounds.w <= 0 || bounds.h <= 0)
+            {
+                bounds.w = options.getGraphics_ScreenWidth();
+                bounds.h = options.getGraphics_ScreenHeight();
+            }
+            const double scale = MathUtils::degToRad(100.0) / std::min(bounds.w, bounds.h);
+            mouseRadiansPerCount.x = scale * options.getInput_HorizontalSensitivity();
+            mouseRadiansPerCount.y = scale * options.getInput_VerticalSensitivity() *
+                                     (options.getInput_InvertVerticalAxis() ? 1 : -1);
+        }
+
+        void mouseLook(Camera &camera, Double2 delta) const
+        {
+            turnCamera(camera, delta.x * mouseRadiansPerCount.x, delta.y * mouseRadiansPerCount.y, pitchLimitRadians);
         }
 
         Surface capture(Game &game)
@@ -1164,9 +1177,32 @@ namespace
         auto last = std::chrono::steady_clock::now();
         while (game.running)
         {
+            const auto frameStart = std::chrono::steady_clock::now();
+            Double2 mouseDelta;
+            const auto applyMouseLook = [&]() {
+                if (mouseDelta.x != 0.0 || mouseDelta.y != 0.0)
+                {
+                    display.mouseLook(game.camera, mouseDelta);
+                    mouseDelta = {};
+                }
+            };
             SDL_Event e;
             while (SDL_PollEvent(&e))
             {
+                if (e.type == SDL_MOUSEMOTION)
+                {
+                    if (captured && !input.waiting)
+                    {
+                        // Apply a reversal separately so looking away from the pitch limit responds immediately.
+                        if ((mouseDelta.y > 0 && e.motion.yrel < 0) || (mouseDelta.y < 0 && e.motion.yrel > 0))
+                            applyMouseLook();
+                        mouseDelta.x += e.motion.xrel;
+                        mouseDelta.y += e.motion.yrel;
+                    }
+                    continue;
+                }
+                // A shot or menu action must see only the mouse motion that preceded it.
+                applyMouseLook();
                 const bool wasPlaying = game.screen == Screen::Level && focused;
                 if (e.type == SDL_QUIT)
                 {
@@ -1231,11 +1267,9 @@ namespace
                     else if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && e.window.data1 > 0 && e.window.data2 > 0)
                     {
                         display.renderer.resize(e.window.data1, e.window.data2);
+                        display.updateMouseLookScale();
                     }
-                }
-                else if (e.type == SDL_MOUSEMOTION && captured && !input.waiting)
-                {
-                    display.mouseLook(game.camera, Int2(e.motion.xrel, e.motion.yrel));
+                    else if (e.window.event == SDL_WINDOWEVENT_MOVED) display.updateMouseLookScale();
                 }
                 else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP)
                 {
@@ -1263,6 +1297,7 @@ namespace
                     enteringText = editing;
                 }
             }
+            applyMouseLook();
             joystick.update();
             const auto pad = joystick.snapshot(bindings.slot, bindings.source);
             const bool playing = focused && game.screen == Screen::Level;
@@ -1306,12 +1341,9 @@ namespace
                 const auto movement = [&](int positive, int negative, ControlAxis axis) {
                     return std::clamp(input.controls.held(positive) - input.controls.held(negative) + input.controls.axis(axis), -1.0f, 1.0f);
                 };
-                game.camera.angle += movement(SDLK_RIGHT, SDLK_LEFT, TurnAxis) * 2.4 * dt;
-                if (game.freeLook)
-                {
-                    const double limit = MathUtils::degToRad(display.options.getInput_CameraPitchLimit());
-                    turnCamera(game.camera, 0.0, -input.controls.axis(LookAxis) * 2.4 * dt, limit);
-                }
+                const double turn = movement(SDLK_RIGHT, SDLK_LEFT, TurnAxis) * 2.4 * dt;
+                const double pitch = game.freeLook ? -input.controls.axis(LookAxis) * 2.4 * dt : 0.0;
+                turnCamera(game.camera, turn, pitch, display.pitchLimitRadians);
                 const double forward = movement(SDLK_w, SDLK_s, WalkAxis);
                 const double sideways = movement(SDLK_d, SDLK_a, StrafeAxis);
                 const double speed = dt * (input.controls.held(SDLK_LSHIFT) ? 4.0 : 2.3) /
@@ -1325,7 +1357,7 @@ namespace
             }
             syncMouse();
             display.present(game, now);
-            SDL_Delay(8);
+            std::this_thread::sleep_until(frameStart + std::chrono::milliseconds(8));
         }
     }
 
@@ -1394,6 +1426,31 @@ namespace
             }
         }
         return result;
+    }
+
+    void checkOpeningOrientation(Game &game, Display &display, const std::vector<uint32_t> &opening)
+    {
+        const Camera spawn = game.camera;
+        const RenderCamera view = spawn.toRenderCamera(display.options.getGraphics_VerticalFOV(),
+                                                       display.window.getSceneViewAspectRatio());
+        const Double3 door = mapToWorld(19.5, 28.5, 0.5) - view.worldPoint;
+        const Double3 wall = mapToWorld(16.5, 27.5, 0.5) - view.worldPoint;
+        if (!MathUtils::almostEqual(door.dot(view.forward), 3.0) || !MathUtils::almostEqual(wall.dot(view.right), 1.0))
+            throw std::runtime_error("Expected the opening door ahead and the adjacent wall on the right");
+
+        Camera strafe = spawn;
+        moveCamera(*game.level, strafe, 0.0, 1.0);
+        if (strafe.y != spawn.y) throw std::runtime_error("A right strafe crossed the opening wall");
+        moveCamera(*game.level, strafe, 0.0, -1.0);
+        if (strafe.y != spawn.y + 1.0) throw std::runtime_error("A left strafe missed the open floor");
+
+        turnCamera(game.camera, std::numbers::pi / 2.0, 0.0, 0.0);
+        const auto turned = captureView(display, game);
+        const auto arrow = game.level->palette[6].toRGBA();
+        if (!MathUtils::almostEqual(game.camera.forward().y, -1.0) ||
+            opening[147 * ScreenWidth + 281] != arrow || turned[145 * ScreenWidth + 283] != arrow)
+            throw std::runtime_error("A right quarter-turn should move the opening scanner arrow from left to up");
+        game.camera = spawn;
     }
 
     void checkDoor(Game &game, Display &display, Int2 cell, ArenaDoorType type)
@@ -1533,11 +1590,11 @@ namespace
         Level empty;
         empty.width = empty.height = 100;
         SceneLighting light;
-        const Int2 player(64 * 128, 64 * 128);
-        light.update(empty, player, {64, 64});
+        const Int2 player(64 * 128, 24 * 128);
+        light.update(empty, player, {64, 0});
         const auto row = [&](LitSurface surface, int cells) {
             const int size = light.mapSize(surface);
-            return light.maps[static_cast<int>(surface)][cells * (size / light.Extent) * size];
+            return light.maps[static_cast<int>(surface)][(24 + cells) * (size / light.Extent)];
         };
         if (row(LitSurface::North, 3) != 0 || row(LitSurface::South, 3) != 8 ||
             row(LitSurface::Horizontal, 6) != 5 || row(LitSurface::Horizontal, 9) != 13 ||
@@ -1622,6 +1679,15 @@ namespace
         expect({447, 192}, 0.4375);
         fire({4.25, 1.5, 0});
         if (!level.impacts.empty()) throw std::runtime_error("Shot into open space created an impact");
+
+        // Looking along +map X, the right half of this prop lies toward -map Y.
+        auto &sprite = level.sprites.front();
+        std::fill(sprite.pixels.begin(), sprite.pixels.end(), 0);
+        sprite.pixels[8 * sprite.width + 12] = 1;
+        constexpr double offset = 4.0 / ActorSystem::Units;
+        if (level.actors.aim(level, {2.8125, 1.5 - offset, 0}, true).scenery != 0 ||
+            level.actors.aim(level, {2.8125, 1.5 + offset, 0}, true).scenery >= 0)
+            throw std::runtime_error("Crosshair sampled the wrong side of an asymmetric sprite");
     }
 
     void checkScenery(Game &game, Display &display, const fs::path &directory)
@@ -2463,16 +2529,29 @@ namespace
         if (hintChanged != vulkan || captureView(display, game) != opening)
             throw std::runtime_error("H did not toggle the modern objective hint correctly");
 
+        checkOpeningOrientation(game, display, opening);
         checkLighting(game, display, opening);
         if (vulkan)
         {
-            display.mouseLook(game.camera, Int2(35, 0));
+            SDL_Rect desktop{};
+            const int monitor = SDL_GetWindowDisplayIndex(display.window.window);
+            const bool hasDesktop = monitor >= 0 && SDL_GetDisplayBounds(monitor, &desktop) == 0 &&
+                                    desktop.w > 0 && desktop.h > 0;
+            const double sweep = hasDesktop ? 0.1 * std::min(desktop.w, desktop.h) : 35.0;
+            display.mouseLook(game.camera, {sweep, 0});
             const auto turned = captureView(display, game);
-            display.mouseLook(game.camera, Int2(0, -25));
-            if (opening == turned || turned == captureView(display, game) || game.camera.angle <= 0.0 ||
+            display.mouseLook(game.camera, {0, -sweep});
+            if (opening == turned || turned == captureView(display, game) || game.camera.angle >= 0.0 ||
                 game.camera.pitch <= 0.0)
             {
                 throw std::runtime_error("Vulkan view did not respond to horizontal and vertical mouselook");
+            }
+            if (hasDesktop)
+            {
+                const double yaw = MathUtils::degToRad(-10.0 * display.options.getInput_HorizontalSensitivity());
+                const double pitch = MathUtils::degToRad(10.0 * display.options.getInput_VerticalSensitivity());
+                if (!MathUtils::almostEqual(game.camera.angle, yaw) || !MathUtils::almostEqual(game.camera.pitch, pitch))
+                    throw std::runtime_error("Windowed mouselook did not match fullscreen sensitivity");
             }
         }
 

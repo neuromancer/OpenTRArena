@@ -5,21 +5,35 @@
 #include <numbers>
 
 #include "../Math/MathUtils.h"
+#include "../Rendering/RenderCamera.h"
+
+Double2 Rampage::Camera::forward() const
+{
+    return {std::cos(angle), std::sin(angle)};
+}
+
+RenderCamera Rampage::Camera::toRenderCamera(double verticalFov, double aspectRatio) const
+{
+    RenderCamera camera;
+    camera.init(mapToWorld(x, y, elevation + 0.5), MathUtils::radToDeg(angle), MathUtils::radToDeg(pitch),
+                verticalFov, aspectRatio, 1.0);
+    return camera;
+}
 
 void Rampage::turnCamera(Camera &camera, double yawDelta, double pitchDelta, double pitchLimit)
 {
-    camera.angle = std::remainder(camera.angle + yawDelta, 2.0 * std::numbers::pi);
+    camera.angle = std::remainder(camera.angle - yawDelta, 2.0 * std::numbers::pi);
     camera.pitch = std::clamp(camera.pitch + pitchDelta, -pitchLimit, pitchLimit);
 }
 
 int Rampage::moveCamera(const Level &level, Camera &camera, double forward, double sideways)
 {
     constexpr double radius = 0.16;
-    const double dx = std::cos(camera.angle), dy = std::sin(camera.angle);
+    const Double2 direction = camera.forward();
     // Retail fdcc rounds the heading to the nearest cardinal and checks that adjacent MAP1 cell.
-    const bool facingX = std::abs(dx) >= std::abs(dy);
-    const int aheadX = static_cast<int>(camera.x) + (facingX ? (dx > 0 ? 1 : -1) : 0);
-    const int aheadY = static_cast<int>(camera.y) + (facingX ? 0 : (dy > 0 ? 1 : -1));
+    const bool facingX = std::abs(direction.x) >= std::abs(direction.y);
+    const int aheadX = static_cast<int>(camera.x) + (facingX ? (direction.x > 0 ? 1 : -1) : 0);
+    const int aheadY = static_cast<int>(camera.y) + (facingX ? 0 : (direction.y > 0 ? 1 : -1));
     int stairs = 0;
     const auto canStand = [&](double x, double y) {
         const Int2 position(static_cast<int>(x * ActorSystem::Units), static_cast<int>(y * ActorSystem::Units));
@@ -38,8 +52,8 @@ int Rampage::moveCamera(const Level &level, Camera &camera, double forward, doub
         }
         return true;
     };
-    const double x = camera.x + forward * dx - sideways * dy;
-    const double y = camera.y + forward * dy + sideways * dx;
+    const Double2 delta = direction * forward + direction.rightPerp() * sideways;
+    const double x = camera.x + delta.x, y = camera.y + delta.y;
     // Retail f4c4 tries the combined displacement first so the player can slide along a diagonal.
     if (x != camera.x && y != camera.y && canStand(x, y))
     {
@@ -77,7 +91,7 @@ std::optional<int> Rampage::Level::openDoorAt(int x, int y)
 std::optional<int> Rampage::openDoor(Level &level, const Camera &camera)
 {
     const Double2 start(camera.x, camera.y);
-    const Double2 forward(std::cos(camera.angle), std::sin(camera.angle));
+    const Double2 forward = camera.forward();
     for (int step = 1; step <= 15; ++step)
     {
         const double d = step / 10.0;

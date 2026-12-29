@@ -40,7 +40,6 @@ namespace Rampage
         struct MapView
         {
             Int2 cell;
-            int direction;
             uint64_t wallRevision;
             bool operator==(const MapView &) const = default;
         };
@@ -61,7 +60,7 @@ namespace Rampage
         std::array<WeaponArt, Weapons.size()> weaponArt;
         Picture targetFrame;
         std::array<std::vector<Picture>, Enemies.size()> portraits;
-        ScopedUiTextureRef readouts, vitals, scanner, fullMap, hitFlash, crosshair, objectiveHint;
+        ScopedUiTextureRef readouts, vitals, scanner, scannerTip, fullMap, hitFlash, crosshair, objectiveHint;
         std::vector<int> objectiveCells;
         std::string_view hintLabel;
         int hintHeading = 0;

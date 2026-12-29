@@ -21,7 +21,7 @@ namespace Rampage
       public:
         LevelRenderer(Renderer &renderer, const Level &level, int renderThreadsMode);
         ~LevelRenderer();
-        void draw(const Level &level, const RenderCamera &camera, double angle, const UiDrawCommandList &ui);
+        void draw(const Level &level, const RenderCamera &camera, const UiDrawCommandList &ui);
 
       private:
         struct Object
