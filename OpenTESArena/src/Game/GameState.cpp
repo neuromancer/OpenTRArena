@@ -792,7 +792,7 @@ void GameState::updateWeatherList(ArenaRandom &random, const ExeData &exeData)
 		const int variantIndex = [&random]()
 		{
 			// 40% for 2, 20% for 1, 20% for 3, 10% for 0, and 10% for 4.
-			const int val = random.next() % 100;
+			const int val = random.next(100);
 
 			if (val >= 60)
 			{
@@ -891,6 +891,7 @@ void GameState::queueEntityInstantiate(const EntityInitInfo &initInfo)
 int GameState::spawnEncounterEnemies(Game &game, const EntityEncounterSpawnInfo &spawnInfo) const
 {
 	const Player &player = game.player;
+	Random &random = game.random;
 	ArenaRandom &arenaRandom = game.arenaRandom;
 	SceneManager &sceneManager = game.sceneManager;
 	const VoxelChunkManager &voxelChunkManager = sceneManager.voxelChunkManager;
@@ -904,7 +905,8 @@ int GameState::spawnEncounterEnemies(Game &game, const EntityEncounterSpawnInfo 
 	const int16_t originalPlayerPositionArenaUnitsZ = static_cast<int16_t>(originalPlayerPositionArenaUnits.x);
 
 	const EntityDefinitionLibrary &entityDefLibrary = EntityDefinitionLibrary::getInstance();
-	const EntityDefID spawnEntityDefID = entityDefLibrary.findDefinitionIdIf(spawnInfo.entityDefPredicate);
+	const std::vector<EntityDefID> possibleSpawnEntityDefIDs = entityDefLibrary.findDefinitionIDsIf(spawnInfo.entityDefPredicate);
+	const EntityDefID spawnEntityDefID = random.nextElement(possibleSpawnEntityDefIDs);
 	const EntityDefinition &spawnEntityDef = entityDefLibrary.getDefinition(spawnEntityDefID);
 	const EntityAnimationDefinition &spawnAnimDef = spawnEntityDef.animDef;
 
@@ -965,12 +967,21 @@ int GameState::spawnEncounterEnemies(Game &game, const EntityEncounterSpawnInfo 
 			spawnEntityInitInfo.guardType = spawnInfo.guardType;
 		}
 
+		TextureManager &textureManager = game.textureManager;
 		Renderer &renderer = game.renderer;
 		EntityChunkManager &entityChunkManager = sceneManager.entityChunkManager;
-		entityChunkManager.createEntity(spawnEntityInitInfo, game.random, game.physicsSystem, renderer);
+		const EntityInstanceID spawnedEntityInstID = entityChunkManager.createEntity(spawnEntityInitInfo, random, game.physicsSystem, renderer);
+		const EntityInstance &spawnedEntityInst = entityChunkManager.entities.get(spawnedEntityInstID);
 
 		RenderEntityManager &renderEntityManager = sceneManager.renderEntityManager;
 		renderEntityManager.loadMaterialsForEntity(spawnEntityDefID, game.textureManager, renderer);
+
+		if (EntityUtils::isHumanEnemy(spawnEntityDef))
+		{
+			const ItemInventory &spawnedItemInventory = entityChunkManager.itemInventories.get(spawnedEntityInst.itemInventoryInstID);
+			const HumanEnemyEntityAnimationKey spawnedHumanEnemyAnimKey = EntityAnimationUtils::makeHumanEnemyAnimationKey(spawnEntityDef.enemy.human, spawnedItemInventory);
+			renderEntityManager.loadMaterialsForHumanEnemy(spawnedHumanEnemyAnimKey, textureManager, renderer);
+		}
 
 		if (spawnInfo.isCityGuards())
 		{

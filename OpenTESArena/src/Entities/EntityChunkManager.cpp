@@ -119,42 +119,6 @@ namespace
 		return true;
 	}
 
-	Buffer<ScopedObjectTextureRef> MakeAnimTextureRefs(const EntityAnimationDefinition &animDef, TextureManager &textureManager, Renderer &renderer)
-	{
-		const int keyframeCount = animDef.keyframeCount;
-		Buffer<ScopedObjectTextureRef> animTextureRefs(keyframeCount);
-
-		for (int i = 0; i < keyframeCount; i++)
-		{
-			const EntityAnimationDefinitionKeyframe &keyframe = animDef.keyframes[i];
-			const TextureAsset &textureAsset = keyframe.textureAsset;
-			const TextureBuilderID textureBuilderID = textureManager.getTextureBuilderID(textureAsset);
-			if (textureBuilderID < 0)
-			{
-				DebugLogWarningFormat("Couldn't load entity anim texture \"%s\".", textureAsset.filename.c_str());
-				continue;
-			}
-
-			const TextureBuilder &textureBuilder = textureManager.getTextureBuilderHandle(textureBuilderID);
-			const ObjectTextureID textureID = renderer.createObjectTexture(textureBuilder.width, textureBuilder.height, textureBuilder.bytesPerTexel);
-			if (textureID < 0)
-			{
-				DebugLogWarningFormat("Couldn't create entity anim texture \"%s\".", textureAsset.filename.c_str());
-				continue;
-			}
-
-			if (!renderer.populateObjectTexture(textureID, textureBuilder.bytes))
-			{
-				DebugLogWarningFormat("Couldn't populate entity anim texture \"%s\".", textureAsset.filename.c_str());
-			}
-
-			ScopedObjectTextureRef textureRef(textureID, renderer);
-			animTextureRefs.set(i, std::move(textureRef));
-		}
-
-		return animTextureRefs;
-	}
-
 	double GetElevatedPlatformHeight(const VoxelShapeDefinition &voxelShapeDef, double ceilingScale)
 	{
 		if (!voxelShapeDef.isElevatedPlatform)
@@ -766,8 +730,7 @@ void EntityChunkManager::initializeEntity(EntityInstance &entityInst, EntityInst
 						return ItemTypeFlags(itemDef.type).any(ItemType::Weapon | ItemType::Armor | ItemType::Shield);
 					});
 
-					const int randomItemIndex = random.next(static_cast<int>(magicItemDefIDs.size()));
-					const ItemDefinitionID itemDefID = magicItemDefIDs[randomItemIndex];
+					const ItemDefinitionID itemDefID = random.nextElement(magicItemDefIDs);
 					itemInventory.insert(itemDefID);
 				}
 			}
@@ -1058,8 +1021,7 @@ void EntityChunkManager::initializeEntity(EntityInstance &entityInst, EntityInst
 						return ItemTypeFlags(itemDef.type).any(ItemType::Weapon | ItemType::Armor | ItemType::Shield);
 					});
 
-					const int randomItemIndex = random.next(static_cast<int>(magicItemDefIDs.size()));
-					const ItemDefinitionID magicItemDefID = magicItemDefIDs[randomItemIndex];
+					const ItemDefinitionID magicItemDefID = random.nextElement(magicItemDefIDs);
 					itemInventory.insert(magicItemDefID);
 				}
 			}
@@ -1319,7 +1281,7 @@ void EntityChunkManager::populateChunkEntities(EntityChunk &entityChunk, const V
 				citizenInitInfo.npcName = EntityNpcName(npcNameStr.c_str());
 
 				citizenInitInfo.direction = CitizenUtils::getCitizenDirectionByIndex(*citizenInitInfo.citizenDirectionIndex);
-				citizenInitInfo.citizenColorSeed = static_cast<uint16_t>(random.next() % std::numeric_limits<uint16_t>::max());
+				citizenInitInfo.citizenColorSeed = static_cast<uint16_t>(random.next(std::numeric_limits<uint16_t>::max()));
 				citizenInitInfo.citizenProvinceDefID = provinceDefID;
 				citizenInitInfo.dialogueGenderIsMale = isMale;
 				citizenInitInfo.canBeKilled = true;

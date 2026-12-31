@@ -218,10 +218,12 @@ namespace
         for (int i = 0; i < count; ++i)
         {
             const int frame = singleFrame < 0 ? i : singleFrame;
-            if (def.animation.addKeyframe(list, TextureAsset(name, frame), w / 128.0, h / 128.0) < 0)
+            const int keyframe = def.animation.addKeyframe(list, w / 128.0, h / 128.0);
+            if (keyframe < 0)
             {
                 throw std::runtime_error("Too many actor keyframes in " + name);
             }
+            def.animation.addKeyframeTexture(keyframe, TextureAsset(name, frame));
             level.sprites.push_back(copySprite(w, h, cfa.getPixels(frame)));
         }
         return state;

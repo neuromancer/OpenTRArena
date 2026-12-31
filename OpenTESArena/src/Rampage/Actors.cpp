@@ -459,10 +459,11 @@ namespace
     constexpr int8_t SeekerHover[] = {-1, -1, -2, -2, -3, -3, -2, -2, -1, -1, 0,  0,  0,  0,  1,  1,  2,  2, 3, 3, 2, 2,
                                       1,  1,  0,  0,  0,  0,  0,  0,  0,  0,  -1, -2, -2, -3, -3, -2, -1, 0, 0, 1, 1, 2,
                                       1,  1,  0,  -1, -1, -2, -1, -1, 0,  0,  1,  2,  3,  3,  2,  2,  1,  0, 0, 0};
-    constexpr int8_t SkimmerHover[4][16] = {{0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 0, 0, 0, 0, 0, 0},
-                                            {0, 0, 0, 1, 2, 3, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0},
-                                            {0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 2, 2, 1, 1, 0, 0},
-                                            {0, 0, 0, 1, 3, 5, 6, 5, 3, 1, 0, 0, 0, 0, 0, 0}};
+    constexpr int8_t SkimmerHover[][16] = {{0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 0, 0, 0, 0, 0, 0},
+                                           {0, 0, 0, 1, 2, 3, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0},
+                                           {0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 2, 2, 1, 1, 0, 0},
+                                           {0, 0, 0, 1, 3, 5, 6, 5, 3, 1, 0, 0, 0, 0, 0, 0}};
+    constexpr int SkimmerPatternCount = std::size(SkimmerHover);
 } // namespace
 
 Rampage::EquippedWeapon::EquippedWeapon(WeaponType type) : type(type), next(type)
@@ -857,9 +858,10 @@ void Rampage::ActorSystem::moveEnemy(Level &level, Actor &actor, Int2 player, in
     }
     else if (actor.hoverPhase > 0)
     {
-        const int delta = SkimmerHover[actor.hoverPattern % 4][actor.hoverPhase - 1];
-        actor.elevation += actor.hoverPattern < 4 ? delta : -delta;
-        actor.hoverPhase = (actor.hoverPhase + 1) % 17;
+        const auto &pattern = SkimmerHover[actor.hoverPattern % SkimmerPatternCount];
+        const int delta = pattern[actor.hoverPhase - 1];
+        actor.elevation += actor.hoverPattern < SkimmerPatternCount ? delta : -delta;
+        actor.hoverPhase = (actor.hoverPhase + 1) % (std::size(pattern) + 1);
     }
     if (!seeker && actor.hoverPhase == 0 && actor.seesPlayer && actor.cooldown > 0)
     {
@@ -881,7 +883,10 @@ void Rampage::ActorSystem::moveEnemy(Level &level, Actor &actor, Int2 player, in
         }
         actor.cooldown = 3 + (roll & 3);
         actor.waypoint = chooseWaypoint(level, actor, player, true);
-        actor.hoverPattern = actor.elevation > 75 ? 4 + random.next(4) : random.next(actor.elevation <= 30 ? 4 : 8);
+        // The second set of pattern IDs plays the same displacements downwards.
+        if (actor.elevation > 75) actor.hoverPattern = SkimmerPatternCount + random.nextIndex(SkimmerHover);
+        else if (actor.elevation <= 30) actor.hoverPattern = random.nextIndex(SkimmerHover);
+        else actor.hoverPattern = random.next(2 * SkimmerPatternCount);
         actor.hoverPhase = 1;
         return;
     }

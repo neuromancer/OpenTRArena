@@ -61,6 +61,17 @@ namespace MapGeneration
 		}
 	};
 
+	struct EntityMappingKey
+	{
+		ArenaFlatIndex flatIndex;
+		std::optional<bool> isMale; // Human enemies have gender rolled w/ unspecified seed.
+
+		EntityMappingKey()
+		{
+			this->flatIndex = -1;
+		}
+	};
+
 	struct TransitionMappingKey
 	{
 		ArenaVoxelID voxelID;
@@ -74,7 +85,7 @@ namespace MapGeneration
 
 	// Mapping caches of .MIF/.RMD voxels, etc. to modern level info entries.
 	using ArenaVoxelMappingCache = std::unordered_map<ArenaVoxelID, ArenaVoxelMappingEntry>;
-	using ArenaEntityMappingCache = std::unordered_map<ArenaVoxelID, LevelVoxelEntityDefID>;
+	using ArenaEntityMappingCache = std::vector<std::pair<EntityMappingKey, LevelVoxelEntityDefID>>;
 	using ArenaLockMappingCache = std::vector<std::pair<ArenaTypes::MIFLock, LevelVoxelLockDefID>>;
 	using ArenaTriggerMappingCache = std::vector<std::pair<ArenaTypes::MIFTrigger, LevelVoxelTriggerDefID>>;
 	using ArenaTransitionMappingCache = std::vector<std::pair<TransitionMappingKey, LevelVoxelTransitionDefID>>;
@@ -204,7 +215,7 @@ namespace MapGeneration
 	// Makes a modern entity definition from the given Arena FLAT index.
 	// @todo: probably want this to be some 'LevelEntityDefinition' with no dependencies on runtime
 	// textures and animations handles, instead using texture filenames for the bulk of things.
-	bool tryMakeEntityDefFromArenaFlat(ArenaFlatIndex flatIndex, MapType mapType,
+	bool tryMakeEntityDefFromArenaFlat(ArenaFlatIndex flatIndex, const std::optional<bool> &isMale, MapType mapType,
 		const std::optional<ArenaInteriorType> &interiorType, const std::optional<LevelVoxelTransitionDefID> &transitionDefID,
 		const std::optional<bool> &rulerIsMale, const INFFile &inf, const CharacterClassLibrary &charClassLibrary,
 		const EntityDefinitionLibrary &entityDefLibrary, const BinaryAssetLibrary &binaryAssetLibrary,
@@ -268,8 +279,6 @@ namespace MapGeneration
 		}
 		else
 		{
-			// Assume that human enemies in level data are male.
-			const std::optional<bool> isMale = true;
 			if (!ArenaAnimUtils::tryMakeDynamicEntityAnims(flatIndex, isMale, inf, charClassLibrary, binaryAssetLibrary, textureManager, &entityAnimDef))
 			{
 				DebugLogWarningFormat("Couldn't make dynamic entity anims for flat %d.", flatIndex);
@@ -302,7 +311,8 @@ namespace MapGeneration
 		}
 		else if (isHumanEnemy)
 		{
-			const bool male = true; // Always male from map data.
+			DebugAssert(isMale.has_value());
+			const bool male = *isMale;
 			const int originalClassIndex = ArenaAnimUtils::getCharacterClassIndexFromItemIndex(*optItemIndex);
 			const CharacterClassDefinitionID charClassDefID = CharacterClassLibrary::getInstance().findDefinitionIdIf(
 				[originalClassIndex](const CharacterClassDefinition &def)
@@ -1371,6 +1381,9 @@ namespace MapGeneration
 				const SNInt levelX = florZ;
 				const int levelY = 0;
 				const WEInt levelZ = florX;
+				const WorldInt3 levelWorldVoxel(levelX, levelY, levelZ);
+				const WorldInt2 levelWorldVoxelXZ = levelWorldVoxel.getXZ();
+
 				outLevelDef->setVoxelShapeID(levelX, levelY, levelZ, voxelShapeDefID);
 				outLevelDef->setVoxelTextureID(levelX, levelY, levelZ, voxelTextureDefID);
 				outLevelDef->setVoxelShadingID(levelX, levelY, levelZ, voxelShadingDefID);
@@ -1380,26 +1393,38 @@ namespace MapGeneration
 				const int floorFlatID = florVoxel & 0x00FF;
 				if (floorFlatID > 0)
 				{
+					const ArenaFlatIndex flatIndex = floorFlatID - 1;
+					constexpr std::optional<bool> isMale; // Only matters for human enemies.
+
 					// Get entity def ID from cache or create a new one.
 					LevelVoxelEntityDefID entityDefID;
-					const auto iter = entityCache->find(florVoxel);
+					const auto iter = std::find_if(entityCache->begin(), entityCache->end(),
+						[flatIndex, isMale](const std::pair<EntityMappingKey, LevelVoxelEntityDefID> &pair)
+					{
+						const EntityMappingKey &key = pair.first;
+						return (key.flatIndex == flatIndex) && (key.isMale == isMale);
+					});
+
 					if (iter != entityCache->end())
 					{
 						entityDefID = iter->second;
 					}
 					else
 					{
-						const ArenaFlatIndex flatIndex = floorFlatID - 1;
 						EntityDefinition entityDef;
-						if (!MapGeneration::tryMakeEntityDefFromArenaFlat(flatIndex, mapType, interiorType, std::nullopt, rulerIsMale, inf,
-							charClassLibrary, entityDefLibrary, binaryAssetLibrary, textureManager, &entityDef))
+						if (!MapGeneration::tryMakeEntityDefFromArenaFlat(flatIndex, isMale, mapType, interiorType, std::nullopt, rulerIsMale,
+							inf, charClassLibrary, entityDefLibrary, binaryAssetLibrary, textureManager, &entityDef))
 						{
 							DebugLogWarningFormat("Couldn't make entity definition from FLAT %d with .INF \"%s\".", flatIndex, inf.getName());
 							continue;
 						}
 
 						entityDefID = outLevelInfoDef->addEntityDef(std::move(entityDef));
-						entityCache->emplace(florVoxel, entityDefID);
+
+						EntityMappingKey entityMappingKey;
+						entityMappingKey.flatIndex = flatIndex;
+						entityMappingKey.isMale = isMale;
+						entityCache->emplace_back(entityMappingKey, entityDefID);
 					}
 
 					const WorldDouble2 entityPos(
@@ -1470,7 +1495,10 @@ namespace MapGeneration
 		const BinaryAssetLibrary &binaryAssetLibrary, TextureManager &textureManager, LevelDefinition *outLevelDef,
 		LevelInfoDefinition *outLevelInfoDef, ArenaVoxelMappingCache *voxelCache, ArenaEntityMappingCache *entityCache,
 		ArenaTransitionMappingCache *transitionCache, ArenaDoorMappingCache *doorCache)
-	{
+	{		
+		// Arbitrary seed (original game's is unspecified).
+		ArenaRandom random(111);
+
 		for (SNInt map1Z = 0; map1Z < map1.getHeight(); map1Z++)
 		{
 			for (WEInt map1X = 0; map1X < map1.getWidth(); map1X++)
@@ -1595,30 +1623,45 @@ namespace MapGeneration
 				}
 				else
 				{
+					const ArenaFlatIndex flatIndex = map1Voxel & 0x00FF;
+					std::optional<bool> isMale;
+
+					const INFFlat &flat = inf.getFlat(flatIndex);
+					const std::optional<uint16_t> itemIndex = flat.itemIndex;
+					if (itemIndex.has_value() && ArenaAnimUtils::isHumanEnemyIndex(*itemIndex))
+					{
+						isMale = random.next(100) < 75;
+					}
+
 					// Get entity def ID from cache or create a new one.
 					LevelVoxelEntityDefID entityDefID;
-					const auto iter = entityCache->find(map1Voxel);
+					const auto iter = std::find_if(entityCache->begin(), entityCache->end(),
+						[flatIndex, isMale](const std::pair<EntityMappingKey, LevelVoxelEntityDefID> &pair)
+					{
+						const EntityMappingKey &key = pair.first;
+						return (key.flatIndex == flatIndex) && (key.isMale == isMale);
+					});
+
 					if (iter != entityCache->end())
 					{
 						entityDefID = iter->second;
 					}
 					else
 					{
-						const ArenaFlatIndex flatIndex = map1Voxel & 0x00FF;
 						std::optional<LevelVoxelTransitionDefID> entityTransitionDefID;
 						const std::optional<MapGenerationTransitionInfo> transitionDefGenInfo = MapGeneration::tryMakeEntityTransitionGenInfo(flatIndex, mapType);
 						if (transitionDefGenInfo.has_value())
 						{
-							const auto iter = std::find_if(transitionCache->begin(), transitionCache->end(),
+							const auto transitionIter = std::find_if(transitionCache->begin(), transitionCache->end(),
 								[map1Voxel, levelWorldVoxelXZ](const std::pair<TransitionMappingKey, LevelVoxelTransitionDefID> &pair)
 							{
 								const TransitionMappingKey &key = pair.first;
 								return (key.voxelID == map1Voxel) && (key.levelXZ == levelWorldVoxelXZ);
 							});
 
-							if (iter != transitionCache->end())
+							if (transitionIter != transitionCache->end())
 							{
-								entityTransitionDefID = iter->second;
+								entityTransitionDefID = transitionIter->second;
 							}
 							else
 							{
@@ -1635,15 +1678,19 @@ namespace MapGeneration
 						}
 
 						EntityDefinition entityDef;
-						if (!MapGeneration::tryMakeEntityDefFromArenaFlat(flatIndex, mapType, interiorType, entityTransitionDefID, rulerIsMale, inf,
-							charClassLibrary, entityDefLibrary, binaryAssetLibrary, textureManager, &entityDef))
+						if (!MapGeneration::tryMakeEntityDefFromArenaFlat(flatIndex, isMale, mapType, interiorType, entityTransitionDefID, rulerIsMale,
+							inf, charClassLibrary, entityDefLibrary, binaryAssetLibrary, textureManager, &entityDef))
 						{
 							DebugLogWarningFormat("Couldn't make entity definition from FLAT %d with .INF \"%s\".", flatIndex, inf.getName());
 							continue;
 						}
 
 						entityDefID = outLevelInfoDef->addEntityDef(std::move(entityDef));
-						entityCache->emplace(map1Voxel, entityDefID);
+
+						EntityMappingKey entityMappingKey;
+						entityMappingKey.flatIndex = flatIndex;
+						entityMappingKey.isMale = isMale;
+						entityCache->emplace_back(entityMappingKey, entityDefID);
 					}
 
 					const WorldDouble2 entityPos(
@@ -1822,7 +1869,7 @@ namespace MapGeneration
 		levelFLOR.fill(0);
 		levelMAP1.fill(0);
 
-		const int tileSet = random.next() % 4;
+		const int tileSet = random.next(4);
 
 		for (SNInt row = 0; row < depthChunks; row++)
 		{
@@ -1832,7 +1879,7 @@ namespace MapGeneration
 				const WEInt xOffset = column * ArenaInteriorUtils::DUNGEON_CHUNK_DIM;
 
 				// Get the selected level from the random chunks .MIF file.
-				const int blockIndex = (tileSet * 8) + (random.next() % 8);
+				const int blockIndex = (tileSet * 8) + random.next(8);
 				const auto &blockLevel = mif.getLevel(blockIndex);
 				const Span2D<const ArenaVoxelID> blockFLOR = blockLevel.getFLOR();
 				const Span2D<const ArenaVoxelID> blockMAP1 = blockLevel.getMAP1();
@@ -2114,8 +2161,8 @@ namespace MapGeneration
 						int prefixIndex, suffixIndex;
 						do
 						{
-							prefixIndex = random.next() % 23;
-							suffixIndex = random.next() % 23;
+							prefixIndex = random.next(23);
+							suffixIndex = random.next(23);
 							hash = (prefixIndex << 8) + suffixIndex;
 						} while (hashInSeen(hash));
 
@@ -2127,8 +2174,8 @@ namespace MapGeneration
 						int prefixIndex, suffixIndex;
 						do
 						{
-							prefixIndex = random.next() % 20;
-							suffixIndex = random.next() % 10;
+							prefixIndex = random.next(20);
+							suffixIndex = random.next(10);
 							hash = (prefixIndex << 8) + suffixIndex;
 						} while (hashInSeen(hash));
 
@@ -2140,10 +2187,10 @@ namespace MapGeneration
 						int model, suffixIndex;
 						do
 						{
-							model = random.next() % 3;
+							model = random.next(3);
 							constexpr std::array<int, 3> ModelVars = { 5, 9, 10 };
 							const int vars = ModelVars.at(model);
-							suffixIndex = random.next() % vars;
+							suffixIndex = random.next(vars);
 							hash = (model << 8) + suffixIndex;
 						} while (hashInSeen(hash));
 
@@ -2288,17 +2335,17 @@ namespace MapGeneration
 				{
 					if (interiorType == ArenaInteriorType::Tavern)
 					{
-						const int prefixIndex = random.next() % 23;
-						const int suffixIndex = random.next() % 23;
+						const int prefixIndex = random.next(23);
+						const int suffixIndex = random.next(23);
 						return createTavernName(prefixIndex, suffixIndex);
 					}
 					else if (interiorType == ArenaInteriorType::Temple)
 					{
-						const int model = random.next() % 3;
+						const int model = random.next(3);
 						constexpr std::array<int, 3> ModelVars = { 5, 9, 10 };
 						DebugAssertIndex(ModelVars, model);
 						const int vars = ModelVars[model];
-						const int suffixIndex = random.next() % vars;
+						const int suffixIndex = random.next(vars);
 						return createTempleName(model, suffixIndex);
 					}
 					else
@@ -2582,8 +2629,8 @@ void MapGeneration::generateMifDungeon(const MIFFile &mif, int levelCount, WEInt
 	// Determine transition blocks (*LEVELUP/*LEVELDOWN) that will appear in the dungeon.
 	auto getNextTransBlock = [widthChunks, depthChunks, &random]()
 	{
-		const SNInt tY = random.next() % depthChunks;
-		const WEInt tX = random.next() % widthChunks;
+		const SNInt tY = random.next(depthChunks);
+		const WEInt tX = random.next(widthChunks);
 		return ArenaInteriorUtils::packLevelChangeVoxel(tX, tY);
 	};
 
