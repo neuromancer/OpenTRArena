@@ -28,7 +28,7 @@ OpenTRArena is a native port of Bethesda Softworks’ 1993 first-person shooter 
 
 Open the launcher and choose a detected installation or mounted CD. If yours isn’t listed, choose **Add path…** and select the folder containing `GLOBAL.BSA` and either `GAME.MIF` (CD-ROM) or `DEMO.MIF` (demo). Keep the CD’s `.FLC` files for the movies. Select **Start game**.
 
-**Modern mode** starts enabled in the release builds. It gives you widescreen Vulkan graphics and mouselook. Clear it for the classic 4:3 view and keyboard turning. Pass `--play` to skip the launcher or `--help` to list the options.
+**Modern mode** is the default in Vulkan builds, with widescreen graphics and mouselook. Clear it in the launcher or pass `--classic` for the classic 4:3 view and keyboard turning. `--play` skips the launcher and uses your saved mode. `--help` lists all options.
 
 For the original Roland score, select **Roland MT-32** under **Music**, then **MT-32 ROMs…** and choose the folder containing your MT-32 or CM-32L control and PCM ROMs. The launcher identifies the pair. From the command line, use `--mt32-roms "/path/to/roms"`.
 
@@ -46,6 +46,7 @@ Rebind gameplay controls in the launcher’s **Keyboard and mouse** and **Contro
 | Ctrl or left click | Fire. Left click opens a door within reach. |
 | F1–F8 | Select a weapon |
 | M | Toggle the map |
+| I | Toggle the crosshair (on by default in Modern mode) |
 | H | Toggle the objective arrow in Modern mode |
 | Esc or Tab | Open Setup to save or load a CD-ROM game |
 | Cmd+Enter or Ctrl+Enter | Toggle fullscreen |

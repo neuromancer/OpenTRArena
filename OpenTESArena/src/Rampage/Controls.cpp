@@ -96,22 +96,18 @@ static sdl2re::LauncherArtwork loadTitleArtwork(const std::filesystem::path &dir
 }
 
 static bool openSettings(sdl2re::Bindings &bindings, const std::filesystem::path &file,
-                         std::filesystem::path &data, bool &modern, bool &fullscreen)
+                         std::filesystem::path &data, bool &fullscreen)
 {
     std::vector<sdl2re::LaunchFlag> flags{{"fullscreen", "Fullscreen"}};
 #ifdef HAVE_VULKAN
     flags.push_back({"modern", "Modern mode", true});
 #endif
     if (!data.empty()) bindings.directory = data;
-    if (modern) bindings.flags["modern"] = true;
     if (fullscreen) bindings.flags["fullscreen"] = true;
     constexpr sdl2re::LauncherSoundDevice soundDevices[] = {{"digital", "Digital"}, {"off", "Off"}};
     if (!sdl2re::runLauncher("The Terminator: Rampage", bindings, file, flags,
         [](const auto &directory) { (void)Rampage::findGameData(directory); }, loadTitleArtwork, findInstallations, soundDevices)) return false;
     data = bindings.directory;
-#ifdef HAVE_VULKAN
-    modern = bindings.flags["modern"];
-#endif
     fullscreen = bindings.flags["fullscreen"];
     return true;
 }

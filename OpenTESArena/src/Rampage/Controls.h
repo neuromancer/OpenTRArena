@@ -10,6 +10,6 @@ namespace Rampage
     enum ControlAxis { StrafeAxis, WalkAxis, TurnAxis, LookAxis };
     const sdl2re::Bindings &defaultControls();
     using SettingsLauncher = bool(sdl2re::Bindings &bindings, const std::filesystem::path &file,
-                                  std::filesystem::path &data, bool &modern, bool &fullscreen);
+                                  std::filesystem::path &data, bool &fullscreen);
     extern SettingsLauncher *const launchSettings;
 }

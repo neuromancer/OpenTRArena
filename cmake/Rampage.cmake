@@ -138,7 +138,7 @@ if(BUILD_TESTING)
     if(TARGET sdl2-re-launcher)
         add_test(NAME launcher_help COMMAND rampage --help)
         set_tests_properties(launcher_help PROPERTIES PASS_REGULAR_EXPRESSION "--launcher  Open the launcher" TIMEOUT 10)
-        add_test(NAME cli_help COMMAND rampage-cli --help)
+        add_test(NAME cli_help COMMAND rampage-cli --classic --help)
         set_tests_properties(cli_help PROPERTIES FAIL_REGULAR_EXPRESSION "--launcher" TIMEOUT 10)
     endif()
     set(RAMPAGE_TEST_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/gamedata/full" CACHE PATH

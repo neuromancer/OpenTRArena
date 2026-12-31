@@ -48,6 +48,12 @@ namespace
 {
     using namespace Rampage;
     namespace fs = std::filesystem;
+#ifdef HAVE_VULKAN
+    constexpr bool ModernModeAvailable = true;
+#else
+    constexpr bool ModernModeAvailable = false;
+#endif
+
     enum class Screen
     {
         MainMenu,
@@ -178,6 +184,12 @@ namespace
             : edition(edition), saveMenu(saves), unlockCheatsAtLaunch(unlockCheats)
         {
             if (!menuFont.init("FONT.DAT")) throw std::runtime_error("Cannot load the menu font FONT.DAT");
+        }
+
+        void setInterfaceDefaults(bool modern)
+        {
+            freeLook = modern;
+            showCrosshair = modern;
         }
 
         std::bitset<Weapons.size()> allWeapons() const
@@ -799,20 +811,20 @@ namespace
         std::optional<Screen> uploadedMenu;
         unsigned uploadedRevision = 0;
         Options options;
-        const bool objectiveHintAvailable; // Opt in with --modern at launch.
         bool modernInterface;
         Double2 mouseRadiansPerCount;
         double pitchLimitRadians;
 
-        Display(bool modern, bool checking, RenderWindowMode windowMode = RenderWindowMode::Window)
-            : objectiveHintAvailable(modern)
+        Display(std::optional<bool> modern, bool checking, RenderWindowMode windowMode = RenderWindowMode::Window)
         {
             const fs::path root = Platform::getBasePath();
-            const int presentedHeight = MathUtils::roundToInt(ScreenHeight * RendererUtils::getTallPixelRatio(!modern));
+            const bool defaultModern = modern.value_or(ModernModeAvailable);
+            const auto defaultBackend = defaultModern ? RenderBackendType::Vulkan : RenderBackendType::Sdl2DSoft3D;
+            const int presentedHeight = MathUtils::roundToInt(ScreenHeight * RendererUtils::getTallPixelRatio(!defaultModern));
             options.setGraphics_ScreenWidth(3 * ScreenWidth);
             options.setGraphics_ScreenHeight(3 * presentedHeight);
-            options.setGraphics_GraphicsAPI(static_cast<int>(RenderBackendType::Sdl2DSoft3D));
-            options.setGraphics_ModernInterface(false);
+            options.setGraphics_GraphicsAPI(static_cast<int>(defaultBackend));
+            options.setGraphics_ModernInterface(defaultModern);
             options.setGraphics_ResolutionScale(1.0);
             options.setGraphics_RenderThreadsMode(1);
             options.setGraphics_VerticalFOV(MathUtils::radToDeg(2.0 * std::atan(0.5)));
@@ -828,16 +840,15 @@ namespace
             {
                 options.loadChanges();
             }
-            modernInterface = modern || options.getGraphics_ModernInterface();
-            const auto backend = modern ? RenderBackendType::Vulkan : static_cast<RenderBackendType>(options.getGraphics_GraphicsAPI());
+            modernInterface = modern.value_or(options.getGraphics_ModernInterface());
+            const auto backend = modern.has_value() ? defaultBackend :
+                static_cast<RenderBackendType>(options.getGraphics_GraphicsAPI());
             const bool vulkan = backend == RenderBackendType::Vulkan;
-#ifndef HAVE_VULKAN
-            if (vulkan)
+            if (vulkan && !ModernModeAvailable)
             {
                 throw std::runtime_error("Modern Vulkan rendering needs Vulkan development files at CMake configure "
                                          "time. Install them and rebuild.");
             }
-#endif
             // Exercise the classic side bars in the same 16:10 window shape as the modern rendering check.
             const int w = checking ? presentedHeight * ScreenWidth / ScreenHeight : options.getGraphics_ScreenWidth();
             const int h = checking ? presentedHeight : options.getGraphics_ScreenHeight();
@@ -900,7 +911,7 @@ namespace
                 if (!scene || levelGeneration != game.levelGeneration)
                 {
                     scene = std::make_unique<LevelRenderer>(renderer, *game.level, options.getGraphics_RenderThreadsMode());
-                    hud = std::make_unique<GameplayHud>(renderer, *game.level, objectiveHintAvailable);
+                    hud = std::make_unique<GameplayHud>(renderer, *game.level, modernInterface);
                     levelGeneration = game.levelGeneration;
                 }
                 const Camera &c = game.camera;
@@ -1152,10 +1163,10 @@ namespace
         }
     };
 
-    void play(Game &game, bool modern, RenderWindowMode windowMode, const sdl2re::Bindings &bindings)
+    void play(Game &game, std::optional<bool> modern, RenderWindowMode windowMode, const sdl2re::Bindings &bindings)
     {
         Display display(modern, false, windowMode);
-        game.freeLook = display.modernInterface;
+        game.setInterfaceDefaults(display.modernInterface);
         game.music.load(display.options.getAudio_MusicVolume());
         game.sound.load(display.options.getAudio_SoundVolume());
         game.sound.available = bindings.soundDevice != "off";
@@ -2085,7 +2096,7 @@ namespace
         checkShortcut();
 
         auto restart = std::make_unique<Game>(directory);
-        restart->freeLook = game.freeLook;
+        restart->setInterfaceDefaults(display.modernInterface);
         restart->key(SDLK_l);
         const auto menu = captureView(display, *restart);
         const auto hasText = [&](int x, int width) {
@@ -2738,8 +2749,16 @@ namespace
 
     std::vector<uint32_t> checkOpening(Game &game, bool vulkan, const fs::path &saves)
     {
-        Display display(vulkan, true);
-        game.freeLook = display.modernInterface;
+        // Exercise the build's default when checking its preferred renderer.
+        const auto mode = vulkan == ModernModeAvailable ? std::nullopt : std::optional(vulkan);
+        Display display(mode, true);
+        const bool vulkanWindow = (display.window.additionalFlags & SDL_WINDOW_VULKAN) != 0;
+        if (vulkanWindow != vulkan || display.modernInterface != vulkan)
+            throw std::runtime_error("Opening selected the wrong renderer or interface mode");
+        game.setInterfaceDefaults(display.modernInterface);
+        const bool initialCrosshair = game.showCrosshair;
+        if (initialCrosshair != display.modernInterface)
+            throw std::runtime_error("Unexpected default crosshair visibility for the interface mode");
         if (game.edition == Edition::Demo) return checkDemoOpening(game, display);
         game.playCinematic(Cinematic::Logos);
         const int intro = checkClips(game, display, {"logo1.flc", "logo2.flc", "pan_down.flc", "away.flc", "bomb.flc",
@@ -2784,22 +2803,22 @@ namespace
         GameplayInput rebound(bindings);
         rebound.handle(game, SDL_SCANCODE_I, true);
         rebound.handle(game, SDL_SCANCODE_I, false);
-        if (game.showCrosshair) throw std::runtime_error("Old crosshair binding is still active");
+        if (game.showCrosshair != initialCrosshair) throw std::runtime_error("Old crosshair binding is still active");
         rebound.handle(game, SDL_SCANCODE_P, true);
         rebound.handle(game, SDL_SCANCODE_P, false);
-        const auto withCrosshair = captureView(display, game);
+        const auto toggledCrosshair = captureView(display, game);
         rebound.handle(game, SDL_SCANCODE_P, true);
         rebound.handle(game, SDL_SCANCODE_P, false);
         int marks = 0;
         for (int i = 0; i < ScreenWidth * ScreenHeight; ++i)
         {
-            if (withCrosshair[i] == opening[i]) continue;
+            if (toggledCrosshair[i] == opening[i]) continue;
             if (std::abs(i % ScreenWidth - ScreenWidth / 2) > 4 || std::abs(i / ScreenWidth - ScreenHeight / 2) > 4)
                 throw std::runtime_error("Crosshair drew outside the center of the view");
             ++marks;
         }
         if (marks == 0 || captureView(display, game) != opening)
-            throw std::runtime_error("I did not toggle the crosshair on and off");
+            throw std::runtime_error("Rebound key did not toggle and restore the crosshair");
 
         game.key(SDLK_h);
         const bool hintChanged = captureView(display, game) != opening;
@@ -3049,14 +3068,14 @@ int main(int argc, char **argv)
     {
         fs::path path, saves;
         std::optional<fs::path> romDirectory;
-        std::optional<bool> useMt32;
+        std::optional<bool> modern, useMt32;
         std::optional<std::string_view> soundDevice;
         std::optional<int> startFloor;
-        bool check = false, modern = false, unlockCheats = false;
+        bool check = false, unlockCheats = false;
         bool launcher = launchSettings != nullptr;
         auto windowMode = RenderWindowMode::Window;
         const std::string usage = std::string("Usage: rampage ") + (launcher ? "[--launcher | --play]" : "[--play]") +
-            " [--modern] [--fullscreen] [--music adlib|mt32] [--sound digital|off] [--mt32-roms DIR] [--cheats] [--check] [--saves-dir DIR] [@N] [game data directory]";
+            " [--classic | --modern] [--fullscreen] [--music adlib|mt32] [--sound digital|off] [--mt32-roms DIR] [--cheats] [--check] [--saves-dir DIR] [@N] [game data directory]";
         for (int i = 1; i < argc; ++i)
         {
             const std::string_view arg(argv[i]);
@@ -3071,9 +3090,9 @@ int main(int argc, char **argv)
             {
                 check = true;
             }
-            else if (arg == "--modern")
+            else if (arg == "--classic" || arg == "--modern")
             {
-                modern = true;
+                modern = arg == "--modern";
             }
             else if (arg == "--fullscreen")
             {
@@ -3113,13 +3132,14 @@ int main(int argc, char **argv)
                 if (launchSettings)
                     std::cout << "  --launcher  Open the launcher and control editor (default).\n";
                 std::cout << "  --play     Start the game directly.\n"
-                             "  --modern   Use Vulkan with mouselook and show the objective arrow.\n"
+                             "  --classic  Use 4:3 software rendering and keyboard turning.\n"
+                             "  --modern   Use widescreen Vulkan rendering, mouselook and the objective arrow (default in Vulkan builds).\n"
                              "  --fullscreen   Start in borderless fullscreen at the desktop resolution.\n"
                              "  --music adlib|mt32   Select the music device.\n"
                              "  --sound digital|off  Play the original digital sound effects (default), or turn effects off.\n"
                              "  --mt32-roms DIR      Use MT-32 or CM-32L ROMs from this folder (selects MT-32 by default).\n"
                              "  --cheats   Unlock the Ctrl+1 through Ctrl+5 shortcuts in new and loaded games.\n"
-                             "  --check    Verify the selected edition's game data and gameplay, then exit.\n"
+                             "  --check    Verify game data and gameplay headlessly. Add --modern to also check Vulkan.\n"
                              "  @N         Start on floor N (retail 1 through 32, demo 4).\n"
                              "  --saves-dir DIR   Store saved games in this directory.\n"
                              "  Omit the data directory to search the working and executable directories, mounted discs, and game libraries.\n";
@@ -3149,6 +3169,7 @@ int main(int argc, char **argv)
             file = sdl2re::preferenceFile("OpenTRArena", "controls");
             bindings.load(file);
         }
+        if (modern.has_value() && ModernModeAvailable) bindings.flags["modern"] = *modern;
         if (romDirectory) bindings.mt32Roms = *romDirectory;
         if (useMt32 || romDirectory) bindings.flags["mt32"] = useMt32.value_or(true);
         if (soundDevice) bindings.soundDevice = *soundDevice;
@@ -3157,7 +3178,7 @@ int main(int argc, char **argv)
             if (!launchSettings)
                 throw std::runtime_error("Build the control editor with 'make modern-gui' and run rampage-gui");
             bool fullscreen = windowMode == RenderWindowMode::BorderlessFullscreen;
-            if (!launchSettings(bindings, file, path, modern, fullscreen)) return EXIT_SUCCESS;
+            if (!launchSettings(bindings, file, path, fullscreen)) return EXIT_SUCCESS;
             windowMode = fullscreen ? RenderWindowMode::BorderlessFullscreen : RenderWindowMode::Window;
         }
         const auto data = findGameData(path);
@@ -3198,7 +3219,7 @@ int main(int argc, char **argv)
             checkAudio(data.edition == Edition::Demo ? 4 : 1, roms != nullptr);
             checkSkimmerShots(data.edition);
             checkInfiltratorEncounter(data.edition);
-            checkRenderers(*game, modern, saves);
+            checkRenderers(*game, modern.value_or(false), saves);
             if (data.edition == Edition::Demo)
                 std::cout << "Demo menu, equipment, V-Tec pickup and exit verified\n";
             else
@@ -3223,6 +3244,8 @@ int main(int argc, char **argv)
         }
         else
         {
+            if (const auto mode = bindings.flags.find("modern"); ModernModeAvailable && mode != bindings.flags.end())
+                modern = mode->second;
             game->startFloor = startFloor;
             play(*game, modern, windowMode, bindings);
         }

@@ -25,16 +25,17 @@ Start game remembers your selection and added installations. Use --play to
 start the game directly. Automatic discovery checks the working directory,
 the executable's gamedata folders and common game libraries. A game in the
 working directory takes priority, followed by the CD-ROM and then the demo.
-Mounted CDs and ISOs are detected automatically. Add --modern for Vulkan and
-mouselook. To select a specific installation, pass its path.
+Mounted CDs and ISOs are detected automatically. Direct play uses your saved
+mode and defaults to Modern. Pass --classic or --modern to choose a mode.
+To select a specific installation, pass its path.
 
-    ./rampage --modern "/path/to/retail-game"
-    .\rampage.exe --modern "D:\Games\Rampage"
+    ./rampage --play "/path/to/retail-game"
+    .\rampage.exe --play --classic "D:\Games\Rampage"
 
 Add --fullscreen to start in fullscreen, or press Cmd+Enter or Ctrl+Enter
-to toggle it. Choose New Game to play. Press I to toggle the aiming crosshair.
-In Modern mode, press H to hide or show the objective arrow. Esc opens Setup,
-where you can save or load in the full game.
+to toggle it. Choose New Game to play. The aiming crosshair starts on in Modern
+mode. Press I to toggle it in either mode. In Modern mode, H toggles the
+objective arrow. Esc opens Setup, where you can save or load in the full game.
 The Linux build targets Ubuntu 24.04 x86-64 or a compatible desktop system.
 Modern mode uses the system graphics driver on Windows and Linux and the
 bundled MoltenVK runtime on macOS.
