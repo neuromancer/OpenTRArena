@@ -189,7 +189,8 @@ namespace
         };
         if (slope != 0.0) record(((slope > 0.0 ? ceiling : 0.0) - eye) / slope);
 
-        const auto face = [&](const std::array<Double2, 2> &edge, double bottom, double top, int cutoutTile = -1) {
+        const auto face = [&](const std::array<Double2, 2> &edge, double bottom, double top, int cutoutTile = -1,
+                              double vTop = 0.0, double vBottom = 1.0) {
             const auto &[a, b] = edge;
             const Double2 side = b - a;
             const double divisor = forward.cross(side);
@@ -197,12 +198,14 @@ namespace
             const double t = (a - start).cross(side) / divisor;
             const double u = (a - start).cross(forward) / divisor;
             const double height = eye + t * slope;
-            if (t < 0.0 || t > depth || u < 0.0 || u > 1.0 || height < bottom || height > top) return;
+            if (t < 0.0 || t > depth || u < 0.0 || u > 1.0 || height < bottom || height > std::min(top, ceiling)) return;
             if (cutoutTile >= 0)
             {
-                const int col = std::clamp(static_cast<int>(u * TileSize), 0, TileSize - 1);
-                const int row = std::clamp(static_cast<int>((top - height) * TileSize / ceiling), 0, TileSize - 1);
-                if (level.tiles[cutoutTile][row * TileSize + col] == 0) return;
+                const auto texel = [](double uv) {
+                    return std::min(static_cast<int>((uv - std::floor(uv)) * TileSize), TileSize - 1);
+                };
+                const double v = std::lerp(vTop, vBottom, (top - height) / (top - bottom));
+                if (level.tiles[cutoutTile][texel(v) * TileSize + texel(u)] == 0) return;
             }
             else if (blocksWholeColumn && t < depth && bottom <= 0.0 && top >= ceiling)
                 *blocksWholeColumn = true;
@@ -217,7 +220,6 @@ namespace
             for (int x = minX; x <= maxX; ++x)
             {
                 const auto type = level.wallType(x, y);
-                double bottom = 0, top = ceiling;
                 if (type == ArenaVoxelType::Diagonal)
                 {
                     face(level.diagonalEndpoints(x, y), 0.0, ceiling);
@@ -230,7 +232,7 @@ namespace
                     const uint16_t word = level.walls[y * level.width + x];
                     if (type == ArenaVoxelType::Edge)
                     {
-                        bottom = ((word >> 9) & 7) * 0.08;
+                        const double bottom = ((word >> 9) & 7) * 0.08;
                         face(level.edgeEndpoints(x, y, (word >> 6) & 3), bottom, bottom + ceiling, tile);
                     }
                     else
@@ -251,21 +253,25 @@ namespace
                 else if (type == ArenaVoxelType::Raised)
                 {
                     const auto box = level.platform(x, y);
-                    bottom = box.bottom;
-                    top = std::min(box.top, ceiling);
-                    if (top <= bottom) continue;
+                    const double top = std::min(box.top, ceiling);
+                    if (top <= box.bottom) continue;
                     if (slope != 0.0)
                     {
-                        for (double cap : {bottom, top})
+                        for (double cap : {box.bottom, top})
                         {
                             const double t = (cap - eye) / slope;
                             const Double2 point = start + forward * t;
                             if (point.x >= x && point.x <= x + 1 && point.y >= y && point.y <= y + 1) record(t);
                         }
                     }
+                    // Raised sides use a slice of the tile. The caps above are opaque, including on tables.
+                    const int tile = level.wallTexture(x, y);
+                    for (int i = 0; i < 4; ++i)
+                        face(level.edgeEndpoints(x, y, i), box.bottom, box.top, tile, box.vTop, box.vBottom);
+                    continue;
                 }
                 else if (type != ArenaVoxelType::Wall) continue;
-                for (int i = 0; i < 4; ++i) face(level.edgeEndpoints(x, y, i), bottom, top);
+                for (int i = 0; i < 4; ++i) face(level.edgeEndpoints(x, y, i), 0.0, ceiling);
             }
         return nearest;
     }
@@ -1185,6 +1191,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
     {
         const Actor &actor = instances[i];
         const bool infiltrator = actor.type == ActorType::Infiltrator;
+        const bool classicPixelAim = !freeLook && (infiltrator || actor.pose == Actor::Down);
         if (!actor.active || actor.animation.currentStateIndex != Live ||
             ArenaMathUtils::getApproximateEuclideanDistance(actor.position, player) > (infiltrator ? ActiveRange : SightCells * Units))
         {
@@ -1203,7 +1210,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         {
             continue;
         }
-        if (!freeLook && !infiltrator)
+        if (!freeLook && !classicPixelAim)
         {
             // 29ef requires the enemy sight flag as well as a visible sprite in the centre column.
             const Double2 start(camera.x, camera.y);
@@ -1232,9 +1239,9 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
                     continue;
                 }
             }
-            if (!freeLook && infiltrator)
+            if (classicPixelAim)
             {
-                // Classic can hit any exposed pixel in this column, even in the open half of a diagonal cell.
+                // Classic can hit an exposed part of a downed enemy under furniture or an Infiltrator around cover.
                 const double height = facing.elevation + (sprite.height - y - 0.5) * facing.scale;
                 const double aimedSlope = (height - eye) / depth;
                 bool blocksWholeColumn = false;
@@ -1244,10 +1251,10 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
                 if (firstScenery(level, camera, eyeXZ, forward, aimedSlope, true, depth).placement >= 0) continue;
             }
             visible = true;
-            if (infiltrator) break;
+            if (classicPixelAim) break;
         }
         // 2a42 rejects a classic target when a quarter of its projected column is covered.
-        if (visible && (infiltrator || covered * 4 < sprite.height))
+        if (visible && (classicPixelAim || covered * 4 < sprite.height))
         {
             nearest = depth;
             target.actor = i;

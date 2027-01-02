@@ -1682,17 +1682,26 @@ namespace
         expect({351, 192}, 0.875);
 
         level.walls[wall] = 0x1801; // A platform one quarter cell high.
+        auto &tile = level.tiles.emplace_back();
+        tile.fill(0);
         fire({2.75, 1.5, 0, std::atan(-0.5)});
         expect({415, 192}, 0.1875);
+        // The side uses rows 48..63. This shot crosses its west face at height 17/128, in row 55.
+        const Camera sideShot{3.0 - 47.0 / 128.0, 1.5, 0, -std::numbers::pi / 4};
+        tile[55 * TileSize + 32] = 1;
+        fire(sideShot);
+        expect({383, 192}, 9.0 / 128.0);
+        tile[55 * TileSize + 32] = 0;
+        fire(sideShot);
+        expect({400, 192}, 0.0);
         level.walls[wall] = 0xD001;
         fire({2.875, 1.25, 0});
         expect({415, 160}, 0.4375); // The diagonal crosses the sightline at x=3.25.
         level.walls[wall] = 0xA0C1; // A cutout on the west edge, with a solid wall behind it.
         level.walls[wall + 1] = 0x0101;
-        level.tiles.emplace_back().fill(0);
         fire({2.8125, 1.5, 0});
         expect({511, 192}, 0.4375);
-        level.tiles[0][32 * TileSize + 32] = 1;
+        tile[32 * TileSize + 32] = 1;
         fire({2.8125, 1.5, 0});
         expect({383, 192}, 0.4375);
         level.walls[wall + 1] = 0;
@@ -1934,6 +1943,48 @@ namespace
         if (accuracy.hits != 2 || skimmer.health != skimmer.maxHealth() - 10 || level.impacts.size() != 1 ||
             level.impacts.front().position != skimmer.position)
             throw std::runtime_error("An exposed Skimmer did not take damage at the impact");
+    }
+
+    void checkTableShots()
+    {
+        auto level = loadLevel(Edition::Retail, 8);
+        auto &actors = level.actors;
+        const auto enemy = std::find_if(actors.instances.begin(), actors.instances.end(), [](const Actor &actor) {
+            return actor.type == ActorType::Terminator && actor.position / ActorSystem::Units == Int2(2, 60);
+        });
+        if (enemy == actors.instances.end()) throw std::runtime_error("Missing Terminator beside the floor-eight tables");
+        const int index = static_cast<int>(enemy - actors.instances.begin());
+        enemy->active = true;
+        enemy->position.y -= 3 * ActorSystem::Units / 4; // Overlap the table in the adjacent cell (2, 59).
+        const Double2 target = Double2(enemy->position.x, enemy->position.y) / ActorSystem::Units;
+        const auto aimFrom = [&](double x, double y, double height = 0.125) {
+            const Double2 delta = target - Double2(x, y);
+            return Camera{x, y, std::atan2(delta.y, delta.x), std::atan2(height - 0.5, delta.length())};
+        };
+        if (actors.aim(level, aimFrom(4.375, 57.5, 0.5), true).actor != index)
+            throw std::runtime_error("Standing Terminator could not be targeted above the table");
+        enemy->pose = Actor::Down;
+        enemy->frame = 2;
+        enemy->health = -1;
+        const Camera gap = aimFrom(1.5, 56.5), leg = aimFrom(4.8125, 58.5), tabletop = aimFrom(4.375, 57.5);
+        actors.weapon = EquippedWeapon(WeaponType::Vtec);
+        actors.stats.watts = 75;
+        EncounterEvents events;
+        const auto shoot = [&](const Camera &camera, bool freeLook) {
+            actors.weapon.animation.setStateIndex(EquippedWeapon::Ready);
+            actors.fire(level, camera, freeLook, events);
+        };
+        for (bool freeLook : {false, true})
+        {
+            const int health = enemy->health;
+            shoot(leg, freeLook);
+            shoot(tabletop, freeLook);
+            if (enemy->health != health) throw std::runtime_error("A shot went through a table leg or tabletop");
+            shoot(gap, freeLook);
+            if (enemy->health >= health) throw std::runtime_error("A shot missed the exposed Terminator under the tables");
+        }
+        if (!actors.defeated.test(index))
+            throw std::runtime_error("Could not finish the fallen Terminator through a gap between the table legs");
     }
 
     void checkScenery(Game &game, Display &display, const fs::path &directory)
@@ -3219,6 +3270,7 @@ int main(int argc, char **argv)
             checkAudio(data.edition == Edition::Demo ? 4 : 1, roms != nullptr);
             checkSkimmerShots(data.edition);
             checkInfiltratorEncounter(data.edition);
+            if (data.edition == Edition::Retail) checkTableShots();
             checkRenderers(*game, modern.value_or(false), saves);
             if (data.edition == Edition::Demo)
                 std::cout << "Demo menu, equipment, V-Tec pickup and exit verified\n";
