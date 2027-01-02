@@ -61,15 +61,20 @@ namespace
         return texture;
     }
 
-    auto makeSurfaces(const Level &level)
+    auto makeSurfaces(const Level &level, double canopyTop)
     {
         const int tileCount = static_cast<int>(level.tiles.size());
         const double ceiling = level.ceilingUnits / 100.0;
-        std::map<std::pair<int, LitSurface>, std::vector<Quad>> faces;
+        std::map<std::tuple<int, LitSurface, bool>, std::vector<Quad>> faces;
         const auto side = [&](int batch, double lx, double ly, double rx, double ry, double bottom, double top,
                               LitSurface surface = LitSurface::TwoSided, double vTop = 0.0, double vBottom = 1.0) {
-            faces[{batch, surface}].push_back({{mapToWorld(lx, ly, top), mapToWorld(lx, ly, bottom),
-                                                mapToWorld(rx, ry, bottom), mapToWorld(rx, ry, top)}, vTop, vBottom});
+            const auto face = [&](int tile, double low, double high, double v0, double v1) {
+                faces[{tile, surface, false}].push_back({{mapToWorld(lx, ly, high), mapToWorld(lx, ly, low),
+                                                          mapToWorld(rx, ry, low), mapToWorld(rx, ry, high)}, v0, v1});
+            };
+            face(batch, bottom, top, vTop, vBottom);
+            // A room divider also hides foliage in the next room. The ceiling paints over this extension.
+            if (top >= ceiling && top < canopyTop) face(batch % tileCount, top, canopyTop, 0.0, 1.0);
         };
         const auto wall = [&](int x, int y, double lx, double ly, double rx, double ry, LitSurface surface) {
             if (!level.contains(x, y)) return;
@@ -98,9 +103,9 @@ namespace
                 if (type == ArenaVoxelType::Wall) continue;
                 const int floor = level.floors[y * level.width + x] >> 8;
                 const double x1 = x + 1, y1 = y + 1;
-                const auto horizontal = [&](int tile, double h) {
-                    faces[{tile, LitSurface::Horizontal}].push_back({{mapToWorld(x, y, h), mapToWorld(x, y1, h),
-                                                                      mapToWorld(x1, y1, h), mapToWorld(x1, y, h)}});
+                const auto horizontal = [&](int tile, double h, bool ceilingBackdrop = false) {
+                    faces[{tile, LitSurface::Horizontal, ceilingBackdrop}].push_back({{
+                        mapToWorld(x, y, h), mapToWorld(x, y1, h), mapToWorld(x1, y1, h), mapToWorld(x1, y, h)}});
                 };
                 if (type == ArenaVoxelType::Raised)
                 {
@@ -109,7 +114,7 @@ namespace
                     if (box.top < ceiling) horizontal(box.cap, box.top);
                 }
                 horizontal(floor, 0);
-                horizontal(level.ceiling, ceiling);
+                horizontal(level.ceiling, ceiling, canopyTop > ceiling);
                 if (type == ArenaVoxelType::Diagonal)
                 {
                     const auto [a, b] = level.diagonalEndpoints(x, y);
@@ -147,12 +152,12 @@ namespace
         return call;
     }
 
-    RenderMaterialID makeMaterial(Renderer &renderer, Span<const int> textures, bool flat, bool cutout)
+    RenderMaterialID makeMaterial(Renderer &renderer, Span<const int> textures, bool flat, bool cutout, bool depthWrite = true)
     {
         RenderMaterialKey key;
         key.init(flat ? VertexShaderType::Entity : VertexShaderType::Basic,
                  cutout ? FragmentShaderType::AlphaTested : FragmentShaderType::Opaque, textures,
-                 RenderLightingType::PerMesh, flat, true, true);
+                 RenderLightingType::PerMesh, flat, true, depthWrite);
         return checked(renderer.createMaterial(key));
     }
 
@@ -195,8 +200,18 @@ namespace
 } // namespace
 
 Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level, int renderThreadsMode)
-    : renderer(renderer), spriteMaterials(level.sprites.size())
+    : renderer(renderer), spriteMaterials(level.sprites.size()), canopyTop(level.ceilingUnits / 100.0)
 {
+    for (const auto &p : level.placements)
+    {
+        const auto &flat = level.flats[p.flat];
+        if (!flat.enlarged()) continue;
+        for (int frame = 0; frame < flat.frameCount; ++frame)
+        {
+            const Sprite &sprite = level.sprites[flat.firstSprite + frame];
+            canopyTop = std::max(canopyTop, p.elevation + sprite.height * p.scale / ActorSystem::Units);
+        }
+    }
     const auto texture = [&](int w, int h, int stride) {
         const int id = checked(renderer.createObjectTexture(w, h, stride));
         textures.emplace_back(id, renderer);
@@ -248,7 +263,8 @@ Rampage::LevelRenderer::LevelRenderer(Renderer &renderer, const Level &level, in
     constexpr double normals[12] = {};
     constexpr double uvs[] = {0, 0, 0, 1, 1, 1, 1, 0};
     uploadMesh(renderer, billboard, corners, normals, uvs, MeshUtils::DefaultQuadVertexIndices);
-    movingTransforms.resize(level.placements.size() + 2 * level.actors.instances.size() + level.doors.size() + Level::MaxImpacts);
+    const size_t doorTransforms = level.doors.size() * (canopyTop > level.ceilingUnits / 100.0 ? 2 : 1);
+    movingTransforms.resize(level.placements.size() + 2 * level.actors.instances.size() + doorTransforms + Level::MaxImpacts);
     movingTransformBuffer = checked(renderer.createUniformBufferMatrix4s(static_cast<int>(movingTransforms.size())));
     constexpr double mirrored[] = {1, 0, 1, 1, 0, 1, 0, 0};
     mirroredTexCoords = checked(renderer.createVertexAttributeBuffer(4, 2));
@@ -282,13 +298,13 @@ Rampage::LevelRenderer::~LevelRenderer()
     renderer.freeUniformBuffer(settings.visibleLightsBufferID);
 }
 
-RenderMaterialID Rampage::LevelRenderer::surfaceMaterial(int tile, bool cutout, LitSurface surface)
+RenderMaterialID Rampage::LevelRenderer::surfaceMaterial(int tile, bool cutout, LitSurface surface, bool depthWrite)
 {
-    const auto [it, inserted] = surfaceMaterials.try_emplace({tile, cutout, surface});
+    const auto [it, inserted] = surfaceMaterials.try_emplace({tile, cutout, surface, depthWrite});
     if (inserted)
     {
         const int ids[] = {textures[tile].get(), lightMaps[static_cast<int>(surface)]};
-        it->second = makeMaterial(renderer, ids, false, cutout);
+        it->second = makeMaterial(renderer, ids, false, cutout, depthWrite);
     }
     return it->second;
 }
@@ -309,10 +325,10 @@ RenderMaterialID Rampage::LevelRenderer::spriteMaterial(int index, const Sprite 
 void Rampage::LevelRenderer::buildSurfaces(const Level &level)
 {
     const int tileCount = static_cast<int>(level.tiles.size());
-    for (const auto &[key, faces] : makeSurfaces(level))
+    for (const auto &[key, faces] : makeSurfaces(level, canopyTop))
     {
-        const auto [tile, surface] = key;
-        const int material = surfaceMaterial(tile % tileCount, tile >= tileCount, surface);
+        const auto [tile, surface, ceilingBackdrop] = key;
+        const int material = surfaceMaterial(tile % tileCount, tile >= tileCount, surface, !ceilingBackdrop);
         // The engine software vertex shader handles up to 1024 triangles per draw.
         constexpr size_t quadsPerMesh = 256;
         for (size_t start = 0; start < faces.size(); start += quadsPerMesh)
@@ -340,7 +356,7 @@ void Rampage::LevelRenderer::buildSurfaces(const Level &level)
             }
             auto &mesh = surfaceMeshes.emplace_back();
             uploadMesh(renderer, mesh, positions, normals, uvs, indices);
-            objects.push_back({makeCall(mesh, material, -1, transformBuffer, 0), bounds});
+            objects.push_back({makeCall(mesh, material, -1, transformBuffer, 0), bounds, ceilingBackdrop});
         }
     }
 }
@@ -356,7 +372,7 @@ int Rampage::LevelRenderer::drawDoors(const Level &level, const RenderCamera &ca
         const Double3 mapNormal = VoxelUtils::getNormal(door.facing);
         const Double3 normal = mapToWorld(mapNormal.x, mapNormal.z, 0.0);
         BoundingBox3D bounds;
-        bounds.init(center + Double3(0, height * 0.5, 0), 1.0, height, 1.0);
+        bounds.init(center + Double3(0, canopyTop * 0.5, 0), 1.0, canopyTop, 1.0);
         if (door.type == ArenaDoorType::Swinging) bounds.expandToInclude(center - normal);
         bool inside, outside;
         RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
@@ -364,11 +380,20 @@ int Rampage::LevelRenderer::drawDoors(const Level &level, const RenderCamera &ca
 
         const Double3 along = Double3::UnitY.cross(normal);
         const Double3 hinge = center - along * 0.5 - camera.floatingOriginPoint;
-        movingTransforms[drawn] = Matrix4d(Double4(along, 0), Double4(0, height, 0, 0),
-                                           Double4(-normal, 0), Double4(hinge, 1));
-        const auto &mesh = doorMeshes[static_cast<int>(door.type)][door.frame()];
-        const auto material = surfaceMaterial(level.wallTexture(x, y), true, LitSurface::TwoSided);
-        visible.push_back(makeCall(mesh, material, -1, movingTransformBuffer, drawn++));
+        const auto &frames = doorMeshes[static_cast<int>(door.type)];
+        const int tile = level.wallTexture(x, y);
+        const auto leaf = [&](int frame, double bottom, double top, bool cutout) {
+            movingTransforms[drawn] = Matrix4d(Double4(along, 0), Double4(0, top - bottom, 0, 0),
+                                               Double4(-normal, 0), Double4(hinge + Double3(0, bottom, 0), 1));
+            const auto material = surfaceMaterial(tile, cutout, LitSurface::TwoSided);
+            visible.push_back(makeCall(frames[frame], material, -1, movingTransformBuffer, drawn++));
+        };
+        leaf(door.frame(), 0.0, height, true);
+        if (canopyTop > height)
+        {
+            // Only the horizontal span of the leaf casts a mask above the ceiling.
+            leaf(door.type == ArenaDoorType::Raising ? 0 : door.frame(), height, canopyTop, false);
+        }
     }
     return drawn;
 }
@@ -380,13 +405,15 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     if (!renderer.populateUniformBufferMatrix4s(transformBuffer, {&transform, 1}))
         throw std::runtime_error("Could not position Rampage geometry");
     visible.clear();
+    visibleCeilings.clear();
+    visibleCanopies.clear();
     for (const Object &object : objects)
     {
         bool inside, outside;
         RendererUtils::getBBoxVisibilityInFrustum(object.bounds, camera, &inside, &outside);
         if (!outside)
         {
-            visible.push_back(object.call);
+            (object.ceilingBackdrop ? visibleCeilings : visible).push_back(object.call);
         }
     }
     const Int2 viewer(static_cast<int>(camera.worldPoint.z * ActorSystem::Units),
@@ -398,7 +425,8 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
                 throw std::runtime_error("Could not upload Rampage scene lighting");
     }
     int drawn = drawDoors(level, camera);
-    const auto drawSprite = [&](int id, Double3 feet, Double2 scale = {1.0, 1.0}, bool mirrored = false, bool fullBright = false) {
+    const auto drawSprite = [&](std::vector<RenderDrawCall> &calls, int id, Double3 feet, Double2 scale = {1.0, 1.0},
+                                bool mirrored = false, bool fullBright = false) {
         const Sprite &sprite = level.sprites[id];
         if (sprite.pixels.empty()) return;
         const double w = sprite.width * scale.x / ActorSystem::Units, h = sprite.height * scale.y / ActorSystem::Units;
@@ -413,15 +441,16 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         const RenderMaterialID material = spriteMaterial(id, sprite);
         auto call = makeCall(billboard, material, spriteShades[shade], movingTransformBuffer, drawn++);
         if (mirrored) call.texCoordBufferID = mirroredTexCoords;
-        visible.push_back(call);
+        calls.push_back(call);
     };
     for (const auto &p : level.placements)
     {
         if (p.floorLayer || level.walls[p.y * level.width + p.x] != 0)
         {
             const auto &flat = level.flats[p.flat];
-            drawSprite(level.scenerySprite(p.flat), mapToWorld(p.x + 0.5, p.y + 0.5, p.elevation),
-                       {flat.scale(), flat.scale()}, false, (flat.flags & 8) != 0);
+            auto &calls = flat.enlarged() && canopyTop > level.ceilingUnits / 100.0 ? visibleCanopies : visible;
+            drawSprite(calls, level.scenerySprite(p.flat), mapToWorld(p.x + 0.5, p.y + 0.5, p.elevation),
+                       {p.scale, p.scale}, false, (flat.flags & 8) != 0);
         }
     }
     for (const Actor &actor : level.actors.instances)
@@ -430,12 +459,12 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         {
             const int sprite = level.scenerySprite(level.itemFlats[actor.info().ammoDrop]);
             const Double3 feet = mapToWorld(actor.ammoDropCell % level.width + 0.5, actor.ammoDropCell / level.width + 0.5, 0.0);
-            drawSprite(sprite, feet);
+            drawSprite(visible, sprite, feet);
         }
         if (!actor.active) continue;
         const ActorView view = level.actors.view(actor, viewer);
         const Double3 feet = mapToWorld(actor.position.x / 128.0, actor.position.y / 128.0, view.elevation / 128.0);
-        drawSprite(view.sprite, feet, view.scale, view.mirrored);
+        drawSprite(visible, view.sprite, feet, view.scale, view.mirrored);
     }
     // Impacts share their target's billboard plane. Keep their opaque pixels in front of the wreck or actor.
     const Double3 towardsViewer = -camera.horizonDir / 1024.0;
@@ -444,7 +473,7 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
         const Double3 feet = mapToWorld(impact.position.x / 128.0, impact.position.y / 128.0, impact.elevation);
         const int node = level.itemFlats[18];
         const double scale = (node >= 0 && (impact.flat == node + 3 || impact.flat == node + 4)) ? 1.5 : 1.0;
-        drawSprite(level.flats[impact.flat].firstSprite + impact.frame,
+        drawSprite(visible, level.flats[impact.flat].firstSprite + impact.frame,
                    feet + towardsViewer, {scale, scale}, impact.mirrored, (level.flats[impact.flat].flags & 8) != 0);
     }
     if (drawn > 0 && !renderer.populateUniformBufferMatrix4s(movingTransformBuffer, movingTransforms))
@@ -453,5 +482,8 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     }
     RenderDrawCommandList commands;
     commands.addDrawCalls(visible);
+    // DOS paints enlarged trees over the ceiling. Keep the depth of room dividers and foreground objects.
+    commands.addDrawCalls(visibleCeilings);
+    commands.addDrawCalls(visibleCanopies);
     renderer.submitFrame(commands, ui, camera, settings);
 }

@@ -2712,6 +2712,70 @@ namespace
         return played;
     }
 
+    void checkArboretumScenery(Game &game, Display &display)
+    {
+        auto &level = *game.level;
+        const auto sceneryAt = [&](int x, int y) -> const Placement & {
+            const auto it = std::find_if(level.placements.begin(), level.placements.end(), [&](const Placement &p) {
+                return !p.floorLayer && p.x == x && p.y == y;
+            });
+            if (it == level.placements.end()) throw std::runtime_error("Missing Arboretum scenery");
+            return *it;
+        };
+        // TREE02 has the twin trunks seen from (68,61). TREE05 is the tallest tree on this floor.
+        const auto &palm = sceneryAt(72, 62);
+        const auto &tallest = sceneryAt(64, 72);
+        const auto top = [&](const Placement &p) {
+            return p.elevation + level.sprites[level.scenerySprite(p.flat)].height * p.scale / ActorSystem::Units;
+        };
+        if (palm.scale != 4.0 || tallest.scale != 4.0 || top(palm) != 3.0 || top(tallest) != 4.3125)
+            throw std::runtime_error("Arboretum trees lost their DOS size");
+
+        const Camera savedCamera = game.camera;
+        const bool savedCrosshair = game.showCrosshair;
+        game.showCrosshair = false;
+        const Int2 center = display.window.nativeToOriginal(display.window.getSceneViewRect().getCenter());
+        const auto crownVisible = [&](const Placement &tree, double distance) {
+            // Aim at opaque fronds 16 rows below the top of TREE02, above the room's two-cell ceiling.
+            const double crown = top(tree) - 16.5 * tree.scale / ActorSystem::Units;
+            game.camera = {tree.x + 0.5 - distance, tree.y + 0.5, 0.0, std::atan2(crown - 0.5, distance)};
+            const auto withTree = captureView(display, game);
+            auto &marker = level.walls[tree.y * level.width + tree.x];
+            const auto savedMarker = marker;
+            marker = 0;
+            const auto withoutTree = captureView(display, game);
+            marker = savedMarker;
+            for (int y = center.y - 2; y <= center.y + 2; ++y)
+                for (int x = center.x - 2; x <= center.x + 2; ++x)
+                    if (withTree[y * ScreenWidth + x] != withoutTree[y * ScreenWidth + x]) return true;
+            return false;
+        };
+        const bool openCrown = crownVisible(palm, 4.0);
+        const bool behindWall = crownVisible(sceneryAt(62, 16), 8.0); // Full-height wall at (61,16).
+        game.camera = savedCamera;
+        game.showCrosshair = savedCrosshair;
+        if (!openCrown) throw std::runtime_error("The ceiling clipped the Arboretum palm");
+        if (behindWall) throw std::runtime_error("Arboretum foliage showed through a room divider");
+
+        const auto width = [&](const Placement &p) { return level.sprites[level.scenerySprite(p.flat)].width * p.scale; };
+        for (const Int2 cell : {Int2(71, 73), Int2(72, 73), Int2(71, 84), Int2(72, 84), Int2(61, 89), Int2(82, 89)})
+        {
+            if (!MathUtils::almostEqual(width(sceneryAt(cell.x, cell.y)), ActorSystem::Units))
+                throw std::runtime_error("Arboretum fountain does not fit beside its neighbor");
+        }
+        if (width(sceneryAt(49, 90)) != 146.0) throw std::runtime_error("Isolated fountain lost its original size");
+
+        const auto &basin = sceneryAt(71, 84);
+        const auto hitsBasin = [&](double x) {
+            const Camera camera{x, basin.y + 2.5, -std::numbers::pi / 2, std::atan2(-0.25, 2.0)};
+            const int hit = level.actors.aim(level, camera, true).scenery;
+            return hit >= 0 && &level.placements[hit] == &basin;
+        };
+        constexpr double margin = 4.0 / ActorSystem::Units;
+        if (!hitsBasin(basin.x + margin) || hitsBasin(basin.x - margin))
+            throw std::runtime_error("Fountain cover disagrees with the visible rim");
+    }
+
     void checkCampaign(Game &game, Display &display, const fs::path &saves)
     {
         for (int d = 0; d < 3; ++d)
@@ -2752,6 +2816,7 @@ namespace
             auto &stats = level.actors.stats;
             floorObjects += static_cast<int>(std::count_if(level.placements.begin(), level.placements.end(),
                 [](const Placement &p) { return p.floorLayer; }));
+            if (floor == 9) checkArboretumScenery(game, display);
             if (floor == 5 || floor == 9)
             {
                 // A coffee maker on a counter, and a medical pack drawn on a diagonal wall.

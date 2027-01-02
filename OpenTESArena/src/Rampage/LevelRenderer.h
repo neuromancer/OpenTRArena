@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <tuple>
 
 #include "Lighting.h"
 #include "Scene.h"
@@ -28,6 +29,7 @@ namespace Rampage
         {
             RenderDrawCall call;
             BoundingBox3D bounds;
+            bool ceilingBackdrop;
         };
         struct SpriteMaterial
         {
@@ -37,15 +39,16 @@ namespace Rampage
         Renderer &renderer;
         std::vector<ScopedObjectTextureRef> textures;
         std::vector<SpriteMaterial> spriteMaterials;
+        double canopyTop;
         SceneLighting lighting;
         std::array<ObjectTextureID, static_cast<int>(LitSurface::Count)> lightMaps;
         std::array<RenderMaterialInstanceID, SceneLighting::ShadeCount> spriteShades;
         std::vector<RenderMeshInstance> surfaceMeshes;
         std::array<std::array<RenderMeshInstance, Door::LastFrame + 1>, 4> doorMeshes;
-        std::map<std::tuple<int, bool, LitSurface>, RenderMaterialID> surfaceMaterials;
+        std::map<std::tuple<int, bool, LitSurface, bool>, RenderMaterialID> surfaceMaterials;
         RenderMeshInstance billboard;
         std::vector<Object> objects;
-        std::vector<RenderDrawCall> visible;
+        std::vector<RenderDrawCall> visible, visibleCeilings, visibleCanopies;
         RenderFrameSettings settings;
         UniformBufferID transformBuffer = -1;
         UniformBufferID movingTransformBuffer = -1;
@@ -53,7 +56,7 @@ namespace Rampage
         std::vector<Matrix4d> movingTransforms;
 
         void buildSurfaces(const Level &level);
-        RenderMaterialID surfaceMaterial(int tile, bool cutout, LitSurface surface);
+        RenderMaterialID surfaceMaterial(int tile, bool cutout, LitSurface surface, bool depthWrite = true);
         RenderMaterialID spriteMaterial(int index, const Sprite &sprite);
         int drawDoors(const Level &level, const RenderCamera &camera);
     };

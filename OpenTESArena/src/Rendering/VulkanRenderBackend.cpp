@@ -168,6 +168,7 @@ namespace
 	constexpr VulkanPipelineKey RequiredPipelines[] =
 	{
 		VulkanPipelineKey(VertexShaderType::Basic, FragmentShaderType::Opaque, false, false, false, false),
+		VulkanPipelineKey(VertexShaderType::Basic, FragmentShaderType::Opaque, true, false, false, false), // Rampage ceilings behind tall foliage.
 		VulkanPipelineKey(VertexShaderType::Basic, FragmentShaderType::Opaque, true, true, false, false),
 		VulkanPipelineKey(VertexShaderType::Basic, FragmentShaderType::Opaque, true, true, true, false),
 		VulkanPipelineKey(VertexShaderType::Basic, FragmentShaderType::OpaqueWithAlphaTestLayer, true, true, true, false),

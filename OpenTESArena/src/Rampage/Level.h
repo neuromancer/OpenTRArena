@@ -30,7 +30,8 @@ namespace Rampage
         int flags = 0, threshold = 0, debris = 0, sound = 0; // Retail defaults an omitted S to sound slot zero.
         double elevation = 0.0;
         bool solid() const { return (flags & 1) != 0; }
-        double scale() const { return (flags & 4) ? 4.0 : 1.0; }
+        bool enlarged() const { return (flags & 4) != 0; }
+        double scale() const { return enlarged() ? 4.0 : 1.0; } // G.EXE 0xc81a.
     };
 
     struct Placement
@@ -38,6 +39,7 @@ namespace Rampage
         int x, y, flat;
         double elevation;
         bool floorLayer;
+        double scale = 1.0; // Map units per sprite texel, shared by rendering and aiming.
         int key(int width) const { return 2 * (y * width + x) + floorLayer; }
     };
 

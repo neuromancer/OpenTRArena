@@ -292,7 +292,7 @@ namespace
             const double depth = diff.dot(forward);
             if (depth <= 0 || depth >= hit.depth) continue;
             const Sprite &sprite = level.sprites[level.scenerySprite(p.flat)];
-            const double scale = flat.scale();
+            const double scale = p.scale;
             const int u = MathUtils::floorToInt(sprite.width * 0.5 - diff.dot(right) / scale);
             if (u < 0 || u >= sprite.width) continue;
             const double bottom = std::max(0.0, p.elevation);
@@ -1237,7 +1237,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
                 const auto &p = level.placements[target.scenery];
                 const auto &cover = level.sprites[level.scenerySprite(p.flat)];
                 const double h = eye + (height - eye) * coverHit.depth / depth;
-                const int row = MathUtils::floorToInt(cover.height - (h - p.elevation * Units) / level.flats[p.flat].scale());
+                const int row = MathUtils::floorToInt(cover.height - (h - p.elevation * Units) / p.scale);
                 if (freeLook || (row >= 0 && row < cover.height && cover.pixels[row * cover.width + coverHit.column]))
                 {
                     ++covered;

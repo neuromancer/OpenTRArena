@@ -409,7 +409,22 @@ namespace
                 throw std::runtime_error("MIF flat index outside " + level.info);
             readFlat(level, index, flatNames);
             const auto &flat = level.flats[index];
-            level.placements.push_back({x, y, index, base + flat.elevation, floorLayer});
+            double scale = flat.scale();
+            if (!floorLayer && flatNames[index].starts_with("FOUNT") && flatNames[index].ends_with(".DFA"))
+            {
+                // The Arboretum places basins wider than a cell against walls and in side-by-side pairs.
+                const uint16_t marker = level.walls[y * level.width + x];
+                const auto wallOrBasin = [&](int cx, int cy) {
+                    return level.contains(cx, cy) && (level.wallType(cx, cy) == ArenaVoxelType::Wall ||
+                        level.walls[cy * level.width + cx] == marker);
+                };
+                if (wallOrBasin(x - 1, y) || wallOrBasin(x + 1, y) || wallOrBasin(x, y - 1) || wallOrBasin(x, y + 1))
+                {
+                    const double width = level.sprites[flat.firstSprite].width;
+                    scale = std::min(scale, Rampage::ActorSystem::Units / width);
+                }
+            }
+            level.placements.push_back({x, y, index, base + flat.elevation, floorLayer, scale});
             if (flat.threshold > 0)
             {
                 readFlat(level, index + 1, flatNames);
@@ -790,6 +805,7 @@ bool Rampage::Level::destroyScenery(int key)
     ++word;
     it->elevation += flats[it->flat + 1].elevation - flats[it->flat].elevation;
     ++it->flat;
+    it->scale = flats[it->flat].scale();
     destroyedScenery.push_back(key);
     ++wallRevision;
     return true;
