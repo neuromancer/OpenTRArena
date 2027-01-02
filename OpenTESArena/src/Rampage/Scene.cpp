@@ -35,43 +35,33 @@ int Rampage::moveCamera(const Level &level, Camera &camera, double forward, doub
     const int aheadX = static_cast<int>(camera.x) + (facingX ? (direction.x > 0 ? 1 : -1) : 0);
     const int aheadY = static_cast<int>(camera.y) + (facingX ? 0 : (direction.y > 0 ? 1 : -1));
     int stairs = 0;
-    const auto canStand = [&](double x, double y) {
+    const auto tryMove = [&](double x, double y) {
         const Int2 position(static_cast<int>(x * ActorSystem::Units), static_cast<int>(y * ActorSystem::Units));
         if (level.blocksMovementMask(position, false)) return false;
+        MovementClearance body{0.0, level.ceilingUnits / 100.0, forward == 0.0 && sideways == 0.0};
         for (double cy : {y - radius, y + radius})
         {
             for (double cx : {x - radius, x + radius})
             {
                 const int mx = MathUtils::floorToInt(cx), my = MathUtils::floorToInt(cy);
-                if (level.blocksActor(mx, my, camera.elevation, false))
+                if (level.blocksMovementCell(mx, my, camera.elevation, &body))
                 {
                     if (forward > 0 && mx == aheadX && my == aheadY) stairs = level.stairDirection(mx, my);
                     return false;
                 }
             }
         }
+        camera.x = x;
+        camera.y = y;
+        camera.elevation = body.floor;
         return true;
     };
     const Double2 delta = direction * forward + direction.rightPerp() * sideways;
     const double x = camera.x + delta.x, y = camera.y + delta.y;
     // Retail f4c4 tries the combined displacement first so the player can slide along a diagonal.
-    if (x != camera.x && y != camera.y && canStand(x, y))
-    {
-        camera.x = x;
-        camera.y = y;
-    }
-    else
-    {
-        if (canStand(x, camera.y)) camera.x = x;
-        if (stairs == 0 && canStand(camera.x, y)) camera.y = y;
-    }
-    const int cellX = static_cast<int>(camera.x), cellY = static_cast<int>(camera.y);
-    if (level.wallType(cellX, cellY) == ArenaVoxelType::Raised)
-    {
-        const auto box = level.platform(cellX, cellY);
-        camera.elevation = box.bottom <= camera.elevation + 0.60 ? box.top : 0.0;
-    }
-    else camera.elevation = 0.0;
+    if (x != camera.x && y != camera.y && tryMove(x, y)) return 0;
+    tryMove(x, camera.y);
+    if (stairs == 0) tryMove(camera.x, y);
     return stairs;
 }
 
@@ -106,7 +96,7 @@ std::optional<int> Rampage::openDoor(Level &level, const Camera &camera)
             if (level.crossesDiagonal(start, start + forward * d)) break;
             if (const auto slot = level.openDoorAt(x, y)) return slot;
         }
-        else if (level.wallTexture(x, y) >= 0 && level.blocksActor(x, y, camera.elevation, false))
+        else if (level.wallTexture(x, y) >= 0 && level.blocksMovementCell(x, y, camera.elevation, nullptr))
         {
             break;
         }

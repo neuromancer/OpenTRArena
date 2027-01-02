@@ -74,6 +74,12 @@ namespace Rampage
         double vTop, vBottom; // Vertical texture coordinates on the side faces.
     };
 
+    struct MovementClearance
+    {
+        double floor, ceiling; // Shared by all cells under a walking body's footprint.
+        bool settling = false; // An existing position can already overlap a tabletop in an older save.
+    };
+
     struct Level
     {
         Edition edition = Edition::Retail;
@@ -117,6 +123,8 @@ namespace Rampage
         std::optional<int> openDoorAt(int x, int y);
         bool blocksSight(int x, int y) const;
         bool blocksActor(int x, int y, double elevation = 0.0, bool includeMasks = true) const;
+        // A walking body accumulates support and headroom. Point probes use the retail cell test.
+        bool blocksMovementCell(int x, int y, double elevation, MovementClearance *body) const;
         int scenerySprite(int flat) const;
         int impactLightRadius(int flat) const;
         bool destroyScenery(int key);

@@ -1895,6 +1895,8 @@ namespace
         enemy.active = true;
 
         level.walls[wall] = 0x1800; // A walkable quarter-cell platform.
+        level.boxSides[0] = static_cast<int>(level.tiles.size());
+        level.tiles.emplace_back().fill(1);
         enemy.position = tangent;
         enemy.waypoint = tangent + Int2(units, 0);
         actors.step(level, corridor, events, false, false);
@@ -1945,7 +1947,57 @@ namespace
             throw std::runtime_error("An exposed Skimmer did not take damage at the impact");
     }
 
-    void checkTableShots()
+    void checkFurnitureMovement(Level &level, const Actor &terminator)
+    {
+        constexpr int units = ActorSystem::Units;
+        auto &obstacle = level.walls[59 * level.width + 2];
+        const uint16_t table = obstacle;
+        ActorSystem walkers;
+        Actor &walker = walkers.instances.emplace_back(terminator);
+        const Int2 start(2 * units + units / 2, 60 * units + 50); // T-800's body touches the south edge here.
+        const Int2 goal = start - Int2(0, 8);
+        EncounterEvents events;
+        const auto approach = [&](const char *surface, bool blocked, double floor = 0.0) {
+            Camera player{2.5, 60.1875, -std::numbers::pi / 2};
+            moveCamera(level, player, 0.0625, 0.0);
+            if (player.y != (blocked ? 60.1875 : 60.125) || player.elevation != floor)
+                throw std::runtime_error(std::string("Incorrect player clearance at ") + surface);
+
+            walker.position = start;
+            walker.elevation = 0;
+            walker.active = true;
+            walker.frame = 4;
+            walker.waypoint = goal;
+            walkers.step(level, player, events, false, false);
+            if (walker.position != (blocked ? start : goal) || walker.elevation != MathUtils::ceilToInt(floor * units))
+                throw std::runtime_error(std::string("Incorrect Terminator clearance at ") + surface);
+        };
+        approach("the floor-eight table", true);
+
+        // Older saves can have feet at ground height while the body already overlaps the table.
+        const double tabletop = level.platform(table).top;
+        Camera saved{2.5, 60.125, std::numbers::pi / 2};
+        moveCamera(level, saved, 0.0, 0.0);
+        walker.position = goal;
+        walkers.restoreWallClearance(level);
+        if (saved.elevation != tabletop || walker.elevation != MathUtils::ceilToInt(tabletop * units))
+            throw std::runtime_error("A saved player or Terminator was left inside a table");
+        moveCamera(level, saved, 0.125, 0.0);
+        walker.waypoint = start;
+        walkers.step(level, saved, events, false, false);
+        if (saved.y != 60.25 || saved.elevation != 0.0 || walker.position != start || walker.elevation != 0)
+            throw std::runtime_error("A saved player or Terminator could not step off a table");
+
+        obstacle = 0x7022; // Tall solid block also used on this floor.
+        approach("a tall block", true);
+        obstacle = 0x1800; // Low solid step, reached before the center crosses the cell edge.
+        approach("a low step", false, level.platform(obstacle).top);
+        obstacle = 0x0700; // Overhead slab with room to walk underneath.
+        approach("an overhead slab", false);
+        obstacle = table;
+    }
+
+    void checkLevelEightTables()
     {
         auto level = loadLevel(Edition::Retail, 8);
         auto &actors = level.actors;
@@ -1953,6 +2005,7 @@ namespace
             return actor.type == ActorType::Terminator && actor.position / ActorSystem::Units == Int2(2, 60);
         });
         if (enemy == actors.instances.end()) throw std::runtime_error("Missing Terminator beside the floor-eight tables");
+        checkFurnitureMovement(level, *enemy);
         const int index = static_cast<int>(enemy - actors.instances.begin());
         enemy->active = true;
         enemy->position.y -= 3 * ActorSystem::Units / 4; // Overlap the table in the adjacent cell (2, 59).
@@ -3270,7 +3323,7 @@ int main(int argc, char **argv)
             checkAudio(data.edition == Edition::Demo ? 4 : 1, roms != nullptr);
             checkSkimmerShots(data.edition);
             checkInfiltratorEncounter(data.edition);
-            if (data.edition == Edition::Retail) checkTableShots();
+            if (data.edition == Edition::Retail) checkLevelEightTables();
             checkRenderers(*game, modern.value_or(false), saves);
             if (data.edition == Edition::Demo)
                 std::cout << "Demo menu, equipment, V-Tec pickup and exit verified\n";

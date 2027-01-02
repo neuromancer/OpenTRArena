@@ -472,6 +472,16 @@ namespace
         return flat < level.flats.size() && level.flats[flat].solid() &&
                std::abs(2 * col - 15) + std::abs(2 * row - 15) <= 8 && !level.enemySpawnAt(cell);
     }
+
+    bool hasOpenBase(const Rampage::Level &level, uint16_t word, const Rampage::RaisedPlatform &box)
+    {
+        const size_t side = level.boxSides[word & 15];
+        if (side >= level.tiles.size()) return false;
+        // The last row of the mapped side distinguishes table legs from a solid riser.
+        const int row = static_cast<int>(box.vBottom * Rampage::TileSize) - 1;
+        const auto base = level.tiles[side].begin() + row * Rampage::TileSize;
+        return std::count(base, base + Rampage::TileSize, 0) > Rampage::TileSize / 2;
+    }
 } // namespace
 
 Rampage::Door::Door(const Level &level, int x, int z)
@@ -702,6 +712,13 @@ bool Rampage::Level::blocksSight(int x, int y) const
 
 bool Rampage::Level::blocksActor(int x, int y, double elevation, bool includeMasks) const
 {
+    MovementClearance body{0.0, ceilingUnits / 100.0};
+    return blocksMovementCell(x, y, elevation, &body) ||
+           (includeMasks && movementMaskBlocks(*this, y * width + x, 8, 8));
+}
+
+bool Rampage::Level::blocksMovementCell(int x, int y, double elevation, MovementClearance *body) const
+{
     if (!contains(x, y))
     {
         return true;
@@ -716,9 +733,16 @@ bool Rampage::Level::blocksActor(int x, int y, double elevation, bool includeMas
     case ArenaVoxelType::Raised:
     {
         // fbd5 checks headroom (60 units) and maximum step up (48 units).
-        const auto box = platform(x, y);
-        if (box.bottom <= elevation + 0.60 &&
-            (box.top + 0.60 >= ceilingUnits / 100.0 || box.top > elevation + 0.48)) return true;
+        const auto box = platform(word);
+        if (box.bottom <= elevation + 0.60)
+        {
+            if (box.top + 0.60 >= ceilingUnits / 100.0 || box.top > elevation + 0.48) return true;
+            if (!body) return false;
+            if (!body->settling && box.top > elevation && hasOpenBase(*this, word, box)) return true;
+            body->floor = std::max(body->floor, box.top);
+        }
+        else if (body) body->ceiling = std::min(body->ceiling, box.bottom);
+        if (body && body->floor > 0.0 && body->floor + 0.60 >= body->ceiling) return true;
         break;
     }
     case ArenaVoxelType::Edge:
@@ -731,7 +755,7 @@ bool Rampage::Level::blocksActor(int x, int y, double elevation, bool includeMas
     case ArenaVoxelType::None: break;
     default: return true;
     }
-    return includeMasks && movementMaskBlocks(*this, cell, 8, 8);
+    return false;
 }
 
 int Rampage::Level::scenerySprite(int index) const

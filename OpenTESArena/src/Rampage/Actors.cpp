@@ -55,17 +55,17 @@ namespace
         return std::nullopt;
     }
 
-    EnemyPlacement checkEnemyPlacement(const Level &level, const Actor &actor, Int2 p)
+    EnemyPlacement checkEnemyPlacement(const Level &level, const Actor &actor, Int2 p, bool settling = false)
     {
         const int radius = actor.wallRadius();
         const Int2 center = cellOf(p);
         if (radius == 0)
         {
-            if (level.blocksActor(center.x, center.y, 0.0, false) || level.blocksMovementMask(p, true)) return {center};
+            if (level.blocksMovementCell(center.x, center.y, 0.0, nullptr) || level.blocksMovementMask(p, true)) return {center};
             return {};
         }
         const double feet = actor.elevation / double(Units);
-        double support = 0.0, ceiling = level.ceilingUnits / 100.0;
+        MovementClearance body{0.0, level.ceilingUnits / 100.0, settling};
         const Int2 near = cellOf(p - Int2(radius, radius)), far = cellOf(p + Int2(radius, radius));
         for (int y = near.y; y <= far.y; ++y)
             for (int x = near.x; x <= far.x; ++x)
@@ -80,16 +80,10 @@ namespace
                     if ((point - (start + edge * t)).lengthSquared() < radius * radius) return {Int2(x, y)};
                     continue;
                 }
-                if (level.blocksActor(x, y, feet, false)) return {Int2(x, y)};
-                if (level.wallType(x, y) == ArenaVoxelType::Raised)
-                {
-                    const auto box = level.platform(x, y);
-                    if (box.bottom <= feet + 0.60) support = std::max(support, box.top);
-                    else ceiling = std::min(ceiling, box.bottom);
-                }
+                if (level.blocksMovementCell(x, y, feet, &body)) return {Int2(x, y)};
             }
-        if ((support > 0.0 && support + 0.60 >= ceiling) || level.blocksMovementMask(p, true)) return {center};
-        return {std::nullopt, MathUtils::ceilToInt(support * Units)};
+        if (level.blocksMovementMask(p, true)) return {center};
+        return {std::nullopt, MathUtils::ceilToInt(body.floor * Units)};
     }
 
     // Retail 3da2 uses 512 headings, with zero toward +Y.
@@ -553,7 +547,7 @@ void Rampage::ActorSystem::restoreWallClearance(const Level &level)
     {
         const int radius = actor.wallRadius();
         if (radius == 0 || actor.animation.currentStateIndex != Live) continue;
-        const auto placement = checkEnemyPlacement(level, actor, actor.position);
+        const auto placement = checkEnemyPlacement(level, actor, actor.position, true);
         if (!placement.blocker)
         {
             actor.elevation = placement.floorHeight;

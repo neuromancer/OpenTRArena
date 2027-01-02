@@ -441,6 +441,7 @@ Rampage::GameSession Rampage::loadGame(const fs::path &file)
     }
     in.stream >> std::ws;
     require(in.stream.eof());
+    moveCamera(level, game.camera, 0.0, 0.0);
     actors.restoreWallClearance(level);
     return game;
 }

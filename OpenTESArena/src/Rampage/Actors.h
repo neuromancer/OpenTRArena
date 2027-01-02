@@ -72,8 +72,12 @@ namespace Rampage
 
         const EnemyInfo &info() const { return Enemies[static_cast<size_t>(type)]; }
         int maxHealth() const { return info().health; }
-        // Half the widest live CSM-101 frame (122 texels at 0.75 scale), in map units.
-        int wallRadius() const { return type == ActorType::Infiltrator ? 46 : 0; }
+        // Half the widest T-800 walk frame (132 texels) or live CSM-101 frame (122) at 0.75 scale.
+        int wallRadius() const
+        {
+            if (type == ActorType::Terminator) return 50;
+            return type == ActorType::Infiltrator ? 46 : 0;
+        }
         int lightRadius() const;
     };
 
