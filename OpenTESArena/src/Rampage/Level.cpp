@@ -383,13 +383,17 @@ namespace
                 walk(art, flat + 6);
                 action(art, flat + 11);
                 art.animation.populateLinearizedIndices();
-                for (int frame = 0; frame < static_cast<int>(def.exposedFallPadding.size()); ++frame)
+                for (int frame = 0; frame < static_cast<int>(def.exposedFallFrames.size()); ++frame)
                 {
                     const int index = art.animation.getLinearizedKeyframeIndex(art.actionState, 0, frame);
                     const auto &sprite = level.sprites[art.firstSprite + index];
-                    const auto bottom = std::find_if(sprite.pixels.rbegin(), sprite.pixels.rend(),
-                                                     [](uint8_t pixel) { return pixel != 0; });
-                    def.exposedFallPadding[frame] = static_cast<int>(bottom - sprite.pixels.rbegin()) / sprite.width;
+                    const auto opaque = [](uint8_t pixel) { return pixel != 0; };
+                    const auto first = std::find_if(sprite.pixels.begin(), sprite.pixels.end(), opaque);
+                    if (first == sprite.pixels.end()) continue;
+                    const auto last = std::find_if(sprite.pixels.rbegin(), sprite.pixels.rend(), opaque);
+                    const int topPadding = static_cast<int>(first - sprite.pixels.begin()) / sprite.width;
+                    const int bottomPadding = static_cast<int>(last - sprite.pixels.rbegin()) / sprite.width;
+                    def.exposedFallFrames[frame] = {bottomPadding, sprite.height - topPadding - bottomPadding};
                 }
             }
             const int ammo = Rampage::Enemies[type].ammoDrop;

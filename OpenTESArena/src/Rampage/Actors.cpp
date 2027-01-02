@@ -634,19 +634,30 @@ Rampage::ActorView Rampage::ActorSystem::view(const Actor &actor, Int2 player) c
     const bool human = actor.type == ActorType::Terminator || actor.type == ActorType::Infiltrator;
     const double scale = actor.animation.currentStateIndex == Debris ? 1.0 :
                          actor.type == ActorType::MetaNode ? 1.5 : human ? 0.75 : 1.0;
+    double heightScale = scale;
     double elevation = actor.elevation;
     if (actor.animation.currentStateIndex == Live && state == art.actionState)
     {
         if (actor.type == ActorType::Terminator) elevation -= 14;
         else if (actor.exposed)
         {
-            // Lower the fall and recovery sprites only through their transparent padding at the floor.
-            elevation -= frame < static_cast<int>(def.exposedFallPadding.size()) ?
-                         std::min(22.0, def.exposedFallPadding[frame] * scale) : 22.0;
+            constexpr double actionOffset = 22.0;
+            elevation -= actionOffset;
+            if (frame < static_cast<int>(def.exposedFallFrames.size()))
+            {
+                const auto [padding, rows] = def.exposedFallFrames[frame];
+                if (rows > 0)
+                {
+                    // Keep the retail top of the pose and fit all its visible rows down to the supporting floor.
+                    const double top = (padding + rows) * scale - actionOffset;
+                    heightScale = std::clamp(top, scale, rows * scale) / rows;
+                    elevation = actor.elevation - padding * heightScale;
+                }
+            }
         }
         else if (actor.type == ActorType::MetaGuard) elevation -= 9;
     }
-    return {art.firstSprite + index, mirrored, scale, elevation};
+    return {art.firstSprite + index, mirrored, {scale, heightScale}, elevation};
 }
 
 std::optional<Int2> Rampage::ActorSystem::chooseWaypoint(const Level &level, const Actor &actor, Int2 player,
@@ -1199,7 +1210,7 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         }
         const auto facing = view(actor, player);
         const Sprite &sprite = level.sprites[facing.sprite];
-        const int column = MathUtils::floorToInt(sprite.width * 0.5 - diff.dot(right) / facing.scale);
+        const int column = MathUtils::floorToInt(sprite.width * 0.5 - diff.dot(right) / facing.scale.x);
         if (column < 0 || column >= sprite.width)
         {
             continue;
@@ -1213,19 +1224,19 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
         }
         const int u = facing.mirrored ? sprite.width - column - 1 : column;
         // Classic targeting checks the center column. Free look also tests the aimed elevation.
-        const int v = MathUtils::floorToInt(sprite.height + (facing.elevation - (eye + depth * slope)) / facing.scale);
+        const int v = MathUtils::floorToInt(sprite.height + (facing.elevation - (eye + depth * slope)) / facing.scale.y);
         const int first = freeLook ? v : 0, end = freeLook ? v + 1 : sprite.height;
         int covered = 0;
         bool visible = false;
         for (int y = std::max(0, first); y < std::min(sprite.height, end); ++y)
         {
             if (sprite.pixels[y * sprite.width + u] == 0) continue;
+            const double height = facing.elevation + (sprite.height - y - 0.5) * facing.scale.y;
             if (target.scenery >= 0 && coverHit.depth < depth)
             {
                 const auto &p = level.placements[target.scenery];
                 const auto &cover = level.sprites[level.scenerySprite(p.flat)];
-                const double actorHeight = facing.elevation + (sprite.height - y - 0.5) * facing.scale;
-                const double h = eye + (actorHeight - eye) * coverHit.depth / depth;
+                const double h = eye + (height - eye) * coverHit.depth / depth;
                 const int row = MathUtils::floorToInt(cover.height - (h - p.elevation * Units) / level.flats[p.flat].scale());
                 if (freeLook || (row >= 0 && row < cover.height && cover.pixels[row * cover.width + coverHit.column]))
                 {
@@ -1236,7 +1247,6 @@ Rampage::ActorSystem::Target Rampage::ActorSystem::aim(const Level &level, const
             if (classicPixelAim)
             {
                 // Classic can hit an exposed part of a downed enemy under furniture or an Infiltrator around cover.
-                const double height = facing.elevation + (sprite.height - y - 0.5) * facing.scale;
                 const double aimedSlope = (height - eye) / depth;
                 bool blocksWholeColumn = false;
                 const auto wall = mapHitDepth(level, camera, forward, depth / Units, aimedSlope, true, &blocksWholeColumn);

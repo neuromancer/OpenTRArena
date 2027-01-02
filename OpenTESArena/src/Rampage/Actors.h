@@ -53,7 +53,8 @@ namespace Rampage
     struct ActorDefinition : ActorArt
     {
         std::unique_ptr<ActorArt> exposed; // The CSM-101's second set of directional and action sprites.
-        std::array<int, 4> exposedFallPadding{}; // Transparent bottom rows in its fall and recovery frames.
+        struct FallFrame { int bottomPadding, visibleHeight; };
+        std::array<FallFrame, 4> exposedFallFrames{};
         std::string targetPortrait;
     };
 
@@ -85,7 +86,7 @@ namespace Rampage
     {
         int sprite;
         bool mirrored;
-        double scale;
+        Double2 scale; // Horizontal and vertical map units per texel.
         double elevation;
     };
 

@@ -187,10 +187,10 @@ namespace
         uploadMesh(renderer, mesh, positions, normals, uvs, indices);
     }
 
-    Matrix4d billboardTransform(Double3 feet, const Sprite &sprite, const RenderCamera &camera, double scale)
+    Matrix4d billboardTransform(Double3 feet, const RenderCamera &camera, double width, double height)
     {
-        return Matrix4d(Double4(camera.horizonDir, 0), Double4(0, sprite.height * scale / 128.0, 0, 0),
-                        Double4(camera.right * (sprite.width * scale / 128.0), 0), Double4(feet - camera.floatingOriginPoint, 1));
+        return Matrix4d(Double4(camera.horizonDir, 0), Double4(0, height, 0, 0),
+                        Double4(camera.right * width, 0), Double4(feet - camera.floatingOriginPoint, 1));
     }
 } // namespace
 
@@ -398,16 +398,16 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
                 throw std::runtime_error("Could not upload Rampage scene lighting");
     }
     int drawn = drawDoors(level, camera);
-    const auto drawSprite = [&](int id, Double3 feet, double scale = 1.0, bool mirrored = false, bool fullBright = false) {
+    const auto drawSprite = [&](int id, Double3 feet, Double2 scale = {1.0, 1.0}, bool mirrored = false, bool fullBright = false) {
         const Sprite &sprite = level.sprites[id];
         if (sprite.pixels.empty()) return;
-        const double w = sprite.width * scale / 128.0, h = sprite.height * scale / 128.0;
+        const double w = sprite.width * scale.x / ActorSystem::Units, h = sprite.height * scale.y / ActorSystem::Units;
         BoundingBox3D bounds;
         bounds.init(feet + Double3(0, h * 0.5, 0), w, h, w);
         bool inside, outside;
         RendererUtils::getBBoxVisibilityInFrustum(bounds, camera, &inside, &outside);
         if (outside) return;
-        movingTransforms[drawn] = billboardTransform(feet, sprite, camera, scale);
+        movingTransforms[drawn] = billboardTransform(feet, camera, w, h);
         const Int2 position(MathUtils::roundToInt(feet.z * 128), MathUtils::roundToInt(feet.x * 128));
         const int shade = fullBright ? 0 : lighting.spriteShade(position);
         const RenderMaterialID material = spriteMaterial(id, sprite);
@@ -418,8 +418,11 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     for (const auto &p : level.placements)
     {
         if (p.floorLayer || level.walls[p.y * level.width + p.x] != 0)
+        {
+            const auto &flat = level.flats[p.flat];
             drawSprite(level.scenerySprite(p.flat), mapToWorld(p.x + 0.5, p.y + 0.5, p.elevation),
-                       level.flats[p.flat].scale(), false, (level.flats[p.flat].flags & 8) != 0);
+                       {flat.scale(), flat.scale()}, false, (flat.flags & 8) != 0);
+        }
     }
     for (const Actor &actor : level.actors.instances)
     {
@@ -440,9 +443,9 @@ void Rampage::LevelRenderer::draw(const Level &level, const RenderCamera &camera
     {
         const Double3 feet = mapToWorld(impact.position.x / 128.0, impact.position.y / 128.0, impact.elevation);
         const int node = level.itemFlats[18];
-        const bool shield = node >= 0 && (impact.flat == node + 3 || impact.flat == node + 4);
+        const double scale = (node >= 0 && (impact.flat == node + 3 || impact.flat == node + 4)) ? 1.5 : 1.0;
         drawSprite(level.flats[impact.flat].firstSprite + impact.frame,
-                   feet + towardsViewer, shield ? 1.5 : 1.0, impact.mirrored, (level.flats[impact.flat].flags & 8) != 0);
+                   feet + towardsViewer, {scale, scale}, impact.mirrored, (level.flats[impact.flat].flags & 8) != 0);
     }
     if (drawn > 0 && !renderer.populateUniformBufferMatrix4s(movingTransformBuffer, movingTransforms))
     {

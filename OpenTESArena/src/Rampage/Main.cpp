@@ -1902,6 +1902,27 @@ namespace
         actors.step(level, corridor, events, false, false);
         if (enemy.position.x <= tangent.x || enemy.elevation != units / 4)
             throw std::runtime_error("An Infiltrator walked into the side of a low platform");
+
+        enemy.exposed = true;
+        const auto &art = *actors.definitions[static_cast<int>(type)].exposed;
+        // First and last opaque rows of CSM101X6.CFA in the CD and demo.
+        constexpr struct { Actor::Pose pose; int frame, firstRow, lastRow; } fall[] = {
+            {Actor::Falling, 0, 21, 122}, {Actor::Falling, 1, 72, 140},
+            {Actor::Down, 2, 97, 144}, {Actor::Rising, 3, 56, 134}
+        };
+        for (const auto &[pose, frame, firstRow, lastRow] : fall)
+        {
+            enemy.pose = pose;
+            enemy.frame = frame;
+            const auto view = actors.view(enemy, spawn);
+            const int sprite = art.firstSprite + art.animation.getLinearizedKeyframeIndex(art.actionState, 0, frame);
+            const int h = level.sprites[sprite].height;
+            const double bottom = view.elevation + (h - lastRow - 1) * view.scale.y;
+            const double top = view.elevation + (h - firstRow) * view.scale.y;
+            if (view.sprite != sprite || view.scale.x != 0.75 || !MathUtils::almostEqual(bottom, enemy.elevation) ||
+                !MathUtils::almostEqual(top, enemy.elevation + (h - firstRow) * 0.75 - 22.0))
+                throw std::runtime_error("An Infiltrator knockdown frame did not fit its support and original height");
+        }
     }
 
     void checkSkimmerShots(Edition edition)
@@ -2647,18 +2668,20 @@ namespace
                 return Camera{start.x / double(ActorSystem::Units) - distance, start.y / double(ActorSystem::Units), 0.0,
                               std::atan2(height / ActorSystem::Units - 0.5, distance)};
             };
-            // 23.5 retail units is inside the prone torso. A level shot passes above it.
+            // The prone frame tops out 14 map units above the floor. Its center column covers height 9.
             for (double distance : {0.25, 2.0})
             {
-                if (savedActors.aim(savedLevel, aimAtHeight(distance, 23.5), true).actor != index ||
+                if (savedActors.aim(savedLevel, aimAtHeight(distance, 9.0), true).actor != index ||
+                    savedActors.aim(savedLevel, aimAtHeight(distance, 23.5), true).actor == index ||
                     savedActors.aim(savedLevel, aimAtHeight(distance, 64.0), true).actor == index ||
+                    savedActors.aim(savedLevel, aimAtHeight(distance, 64.0), false).actor != index ||
                     savedActors.aim(savedLevel, aimAtHeight(distance, -2.0), true).actor == index)
-                    throw std::runtime_error("Modern aim does not match the fallen Infiltrator at floor level");
+                    throw std::runtime_error("Aim does not match the fallen Infiltrator at floor level");
             }
             savedActors.weapon.animation.setStateIndex(EquippedWeapon::Ready);
             savedActors.stats.ammo[PlayerStats::Charge] = savedActors.stats.watts;
             EncounterEvents events;
-            savedActors.fire(savedLevel, aimAtHeight(0.25, 23.5), true, events);
+            savedActors.fire(savedLevel, aimAtHeight(0.25, 9.0), true, events);
             if (!savedActors.defeated.test(index)) throw std::runtime_error("Modern finishing shot missed the fallen Infiltrator");
 
             for (int i = 0; i < 250 && enemy.health < 0; ++i) game.updateLevel(ActorSystem::Tick);
